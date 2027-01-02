@@ -28,7 +28,9 @@ import {
 import { type AnswerContext, renderFlightAnswer } from "../src/client/flight-answer";
 import { updateFlights } from "../src/database/database";
 import { COUNTERS, metrics, normalizeListRows } from "../src/observability/metrics";
+import { verifyPlane } from "../src/scripts/fleet-discovery";
 import { createApp } from "../src/server/app";
+import type { FleetAircraft } from "../src/types";
 import { addFleet, addPlane, jsonOf, makeFreshDb, mcpTool, utc } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
@@ -390,9 +392,9 @@ describe("a number that doesn't fly on the day asked", () => {
     expect((await check(TODAY)).hasStarlink).toBe(true);
   });
 
-  test("a partner's flight sold under our number keeps its odds", async () => {
-    expect(await check(TOMORROW, "", "UA6999")).toHaveProperty("not_listed");
-    expect(await check(TOMORROW, "", "UA7000")).not.toHaveProperty("not_listed");
+  test("a partner's flight sold under our number is never said not to fly", async () => {
+    expect(await check(TOMORROW, "", "UA6379")).toHaveProperty("not_listed");
+    expect(await check(TOMORROW, "", "UA6380")).not.toHaveProperty("not_listed");
   });
 
   test("a leg asked for gets the same answer", async () => {
@@ -729,6 +731,23 @@ describe("what is asked, and the counter", () => {
     expect(await counted(() => api().getUpcomingFlights(PLANE))).toMatchObject([
       { rows: "20", reach: "departed" },
     ]);
+  });
+
+  test("fleet discovery's look-up of a plane is counted as United's", async () => {
+    service.rows = [];
+    const plane = db.query("SELECT * FROM united_fleet WHERE tail_number = ?").get(PLANE);
+    const standIn = api();
+    const read = FlightRadar24API.prototype.getUpcomingFlights;
+    const lookup = spyOn(FlightRadar24API.prototype, "getUpcomingFlights").mockImplementation(
+      (...asks) => read.apply(standIn, asks)
+    );
+    try {
+      const seen = await counted(() => verifyPlane(db, plane as FleetAircraft));
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(seen).toMatchObject([{ type: "flights", rows: "0", airline: "united" }]);
+    } finally {
+      lookup.mockRestore();
+    }
   });
 
   test("a number's routes on a date reach the day; undated they are asked as before", async () => {

@@ -294,6 +294,7 @@ describe("answerChipFigure", () => {
   });
   const official = (count: number, all = false) => ({
     count,
+    total: null,
     all,
     asOf: "2026-12-01",
     sourceLabel: "chart",
@@ -302,7 +303,7 @@ describe("answerChipFigure", () => {
 
   test("a share where the page gives one", () => {
     const answer = answerFor(data("UA", 193, 77), def("UA", "737-max-9"), null);
-    expect(answerChipFigure(answer, 193)).toEqual({ figure: "39%", share: 77 / 193 });
+    expect(answerChipFigure(answer)).toEqual({ figure: "39%", share: 77 / 193 });
   });
 
   test("the airline's own count where it is higher, as the page quotes it", () => {
@@ -312,20 +313,20 @@ describe("answerChipFigure", () => {
       official(24)
     );
     expect(answer.headline).toContain("(30%)");
-    expect(answerChipFigure(answer, 80).figure).toBe("30%");
+    expect(answerChipFigure(answer).figure).toBe("30%");
   });
 
   test("0% where the page says none has it", () => {
     const none = answerFor(data("UA", 76, 0), def("UA", "a319"), null);
     expect(none.kind).toBe("none");
-    expect(answerChipFigure(none, 76)).toEqual({ figure: "0%", share: 0 });
+    expect(answerChipFigure(none)).toEqual({ figure: "0%", share: 0 });
     const airlineNone = answerFor(
       data("AS", 59, 0, { knownOther: 0, unchecked: 59 }),
       def("AS", "737-800"),
       official(0)
     );
     expect(airlineNone.kind).toBe("official_none");
-    expect(answerChipFigure(airlineNone, 59).figure).toBe("0%");
+    expect(answerChipFigure(airlineNone).figure).toBe("0%");
   });
 
   test("the page's own words where it gives no share", () => {
@@ -335,12 +336,12 @@ describe("answerChipFigure", () => {
       null
     );
     expect(unchecked.kind).toBe("unknown");
-    expect(answerChipFigure(unchecked, 40)).toEqual({ figure: "not checked yet", share: null });
+    expect(answerChipFigure(unchecked)).toEqual({ figure: "not checked yet", share: null });
     const outside = answerFor(
       data("UA", 55, 0, { outsideProgramme: { label: "Not in the programme" } }),
       def("UA", "erj-145"),
       null
     );
-    expect(answerChipFigure(outside, 55)).toEqual({ figure: NOT_IN_ROLLOUT_CHIP, share: null });
+    expect(answerChipFigure(outside)).toEqual({ figure: NOT_IN_ROLLOUT_CHIP, share: null });
   });
 });

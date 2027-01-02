@@ -149,7 +149,7 @@ function badges(live: boolean): Badge[] {
       tone: "neutral",
       label: "Starlink ~94%",
       name: "Gray: predicted odds",
-      body: "No aircraft is assigned yet. The percentage is how often this flight recently flew a Starlink aircraft, or the Starlink share of the fleet that flies it. One flight on United's own larger planes (numbers below 3000), with its own history, shows from 60%, anything else from 80%.",
+      body: "No aircraft is assigned yet. The percentage comes from this flight's recent aircraft, the Starlink share of the fleet that flies it, or both. One flight on United's own larger planes (numbers below 3000), with its own history, shows from 60%, anything else from 80%.",
       v2: true,
     },
     {
@@ -172,7 +172,7 @@ export function privacyLines(live = EXTENSION_MULTI_AIRLINE_LIVE): string[] {
   return live
     ? [
         "It runs only on Google Flights.",
-        "For each covered flight on the page, it sends only the flight number, the date, the departure and arrival airport codes and the extension's version number to unitedstarlinktracker.com or airlinestarlinktracker.com.",
+        "For each covered flight on the page, it sends only the flight number, the date, the departure and arrival airport codes and the extension's version number to unitedstarlinktracker.com or airlinestarlinktracker.com. For a Virgin Atlantic or SAS flight, it also sends the aircraft type that the result names.",
         "Clicking a United or Alaska badge opens that flight's page on the tracker in a new tab; its address holds the flight number, the date and the airports.",
         "No account, no cookies, no names, no other page contents, no browsing history and no identifiers.",
         "Answers are kept in memory for up to 30 minutes and are gone when you close the tab.",

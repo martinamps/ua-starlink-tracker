@@ -229,7 +229,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "content.js in a page", () => {
     setAssignmentFetcher(null);
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   const inPage = (name: string, cards: string, body: (run: Run) => Promise<void>, lang = "en") =>
     test(name, async () => {

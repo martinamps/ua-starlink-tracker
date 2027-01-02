@@ -93,6 +93,13 @@ export function approxShare(p: number): string {
   return /^\d/.test(label) ? `~${label}` : label;
 }
 
+/** approxShare, but a plain "0%": a hedge on zero reads as a maybe on a no.
+ * Rounded down like the fleet pages, so a route or flight answered by its
+ * subfleet never says more than /fleet does. */
+export function approxFleetPct(p: number): string {
+  return p > 0 ? approxShare(p) : "0%";
+}
+
 /** A flight's own number. With history behind it (tracked > 0) it is odds, to
  * the nearest percent; with none it is the share of the aircraft that fly such
  * flights, and a share rounds down like every fleet percent on the site. */
@@ -138,10 +145,17 @@ export const probPhrase = (p: number) => inWords(probLabel(p), !(p > 0 && p < 1)
  * the card, the APIs and the calendar feed: "about 12% Starlink odds, weighted
  * to recent UA1932 flights (49 tracked)". Odds, not a share: the estimate is
  * recency-weighted and smoothed, so "12% of 49 had it" would be a count it
- * isn't. Lowercase, no period, so callers can lead with it. */
-export function flightShare(p: number, fn: string, n?: number): string {
-  return `${probPhrase(p)} Starlink odds, weighted to recent ${fn} flights${n ? ` (${fmt(n)} tracked)` : ""}`;
+ * isn't. Lowercase, no period, so callers can lead with it. Where all `n` are
+ * `planned`, still to leave with a plane assigned, none of them is recent. */
+export function flightShare(p: number, fn: string, n?: number, planned = 0): string {
+  const which = n && planned >= n ? "assigned" : "recent";
+  return `${probPhrase(p)} Starlink odds, weighted to ${which} ${fn} flights${n ? ` (${fmt(n)} tracked)` : ""}`;
 }
+
+/** A number's odds and what they rest on (src/api/odds-rest.ts), in place of
+ * flightShare where its flights aren't recent. */
+export const oddsWithRest = (p: number, fn: string, rest: string): string =>
+  `${capitalize(probPhrase(p))} Starlink odds for ${fn}. ${rest}`;
 
 /** The estimate for a flight number with no history, never called an install
  * rate: the express prior sits far below express penetration on purpose. */
@@ -276,6 +290,10 @@ export function longDate(input: DateInput | null | undefined): string | undefine
     : undefined;
 }
 
+/** "September 2026" for the month a date falls in: a figure that drifts over
+ * weeks, in copy read long after it was written. */
+export const longMonth = (input: DateInput) => utc(input, { month: "long", year: "numeric" });
+
 /** "Sep 21, 2026". */
 export const shortDate = (input: DateInput) =>
   utc(input, { month: "short", day: "numeric", year: "numeric" });
@@ -284,16 +302,22 @@ export const shortDate = (input: DateInput) =>
 export const weekdayDate = (input: DateInput) =>
   utc(input, { weekday: "long", month: "short", day: "numeric" });
 
-/** "Sep 21"; with `nowSec`, the year is added when it isn't the current one. */
+/**
+ * "Sep 21"; with `nowSec`, the year is added when it isn't the current one, or
+ * when the day is over half a year off: read on New Year's Eve, a bare "Jan 2"
+ * is the one two days on, not the one 363 days back.
+ */
 export function monthDay(input: DateInput, nowSec?: number): string {
   const d = toDate(input);
   if (!d) return String(input);
-  const otherYear =
-    nowSec !== undefined && d.getUTCFullYear() !== new Date(nowSec * 1000).getUTCFullYear();
+  const sec = +d / 1000;
+  const now = nowSec ?? sec;
+  const namesYear =
+    d.getUTCFullYear() !== toDate(now)?.getUTCFullYear() || Math.abs(sec - now) > HALF_YEAR_SEC;
   return formatter("UTC", {
     month: "short",
     day: "numeric",
-    ...(otherYear ? { year: "numeric" } : {}),
+    year: namesYear ? "numeric" : undefined,
   }).format(d);
 }
 
@@ -347,6 +371,12 @@ export const longSourceDate = (asOf: string) =>
   /^\d{4}-\d{2}$/.test(asOf)
     ? utc(`${asOf}-01`, { month: "long", year: "numeric" })
     : (longDate(asOf) ?? asOf);
+
+/** All the week says of a nonstop we have on record and saw no plane on: the
+ * route page, the planner, the comparison and the assistant tools give this
+ * one answer, so none says it isn't flown or gives it the whole fleet's share. */
+export const noStarlinkPlaneSeen = (airline: string) =>
+  `We saw none of ${airline}'s Starlink planes on this route in the past week. Its planes without Starlink may still fly it: we don't see all of those.`;
 
 /** "Sep 2026" for a YYYY-MM month key. */
 export const monthYear = (month: string) => utc(`${month}-01`, { month: "short", year: "numeric" });

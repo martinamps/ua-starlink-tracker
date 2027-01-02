@@ -11,6 +11,7 @@ import {
   sheetComparison,
   targetFact,
   tenantCopy,
+  typeTargetFact,
 } from "../airlines/aircraft-pages";
 import {
   type AnnouncedSubfleet,
@@ -25,12 +26,12 @@ import {
   siteAirline,
 } from "../airlines/registry";
 import { type RolloutFact, formatFactDate } from "../airlines/rollout-facts";
-import { conversionFrom } from "../airlines/type-conversions";
+import { conversionFrom, reportedWords } from "../airlines/type-conversions";
 import { isStarlinkProvider } from "../database/sql/equipped";
 import { MIN_INSTALLS_FOR_PACE } from "../outlook/pace";
 import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
 import type { AircraftTypePageData, AircraftVerdictKind, FleetTail, WifiProvider } from "../types";
-import type { AircraftSpec } from "../utils/aircraft-specs";
+import { type AircraftSpec, firstFlight, rangeMiles } from "../utils/aircraft-specs";
 import { article } from "../utils/grammar";
 import { Faq } from "./faq";
 import { FleetAnswerNote, hasFleetAnswerNote } from "./fleet/answer-note";
@@ -64,6 +65,7 @@ import {
   paceBlocks,
   targetSentence,
 } from "./outlook-copy";
+import { quietListSentence } from "./quiet-list";
 import { SpeedFigureLine } from "./speed-figure";
 import { tailHref } from "./tail-link";
 import { capitalize, fmt, shortDate } from "./ui/format";
@@ -230,6 +232,7 @@ function Header({
           {airline}'s stated target ({formatFactDate(target.asOf)}): {factText(target)}
           {passedGoalSuffix(target)}
           {fleetTargetNotes(target, def.slug, targetNotes)}
+          {def.retiring && ` ${def.retiring}`}
         </p>
       )}{" "}
       <TailMatrix def={def} data={data} airline={airline} official={official} />
@@ -253,7 +256,11 @@ function RebuildNote({
   return (
     <p className="text-sm text-secondary mt-3">
       {airline} is rebuilding {def.short}s as {conv.short}s with Starlink. The first {conv.short}{" "}
-      flight is {conv.firstRouteWords} on {formatFactDate(conv.firstFlight)}, per {airline}.{" "}
+      flight was {conv.firstRouteWords} on {formatFactDate(conv.firstFlight)},{" "}
+      <a href={conv.flown.url} className={LINK} rel="noopener noreferrer" target="_blank">
+        {reportedWords(conv)}
+      </a>
+      .{" "}
       <a href={`/fleet/${conv.slug}`} className={LINK}>
         The {airline} {conv.short} →
       </a>
@@ -359,6 +366,7 @@ function PaceSection({
       <h2 className={H2_CARD}>How fast {def.short}s are getting Starlink</h2>{" "}
       <p className="text-sm text-secondary leading-relaxed">
         {foundSentence(o, def.short)}
+        {outlook.quietSince && ` ${quietListSentence(outlook.quietSince)}`}
         {forecast ? ` ${forecast}` : ""}
       </p>{" "}
       {drawn && (
@@ -711,11 +719,11 @@ function FactsSection({
 
 function SpecsSection({ def, spec }: { def: AircraftPageDef; spec: AircraftSpec | null }) {
   if (!spec) return null;
+  const range = rangeMiles(spec);
   const rows: Array<[string, string]> = [
     ["Seats", String(spec.seats)],
-    ["Range", `${fmt(spec.range_mi)} mi`],
-    ["Cruise", `${fmt(spec.cruise_mph)} mph`],
-    ["First flight", String(spec.first_flight)],
+    ...(range ? [["Max range", `${range.value} ${range.unit}`] as [string, string]] : []),
+    ["First flight", firstFlight(spec)],
     ["Engines", spec.engines],
   ];
   return (
@@ -784,10 +792,15 @@ export default function AircraftTypePage({
   speed = null,
 }: AircraftTypePageProps) {
   const airline = tenantCopy(data.airline).airline;
-  const target = targetFact(facts, def.slug);
+  const target = typeTargetFact(data.airline, def, facts);
   // Above the fold only where the answer is "not yet"; it then leaves the
   // facts list so the page states it once besides the FAQ.
   const headerTarget = target?.asOf && TARGET_IN_HEADER.has(answer.kind) ? target : null;
+  // A rebuilt type has no date of its own, so the fleet-wide one isn't listed
+  // beside the number to be rebuilt.
+  const setAside = conversionFrom(data.airline, def.family)
+    ? targetFact(facts, def.slug)
+    : headerTarget;
   // The flight form's card, as the answer's line jumps to it.
   const flightCardId =
     answer.shareLine && checkFlight && hasFleetAnswerNote(site) ? FLIGHT_CARD_ID : null;
@@ -870,7 +883,7 @@ export default function AircraftTypePage({
         <RecentSection site={site} def={def} data={data} /> <RoutesSection def={def} data={data} />{" "}
         <FlightsSection def={def} data={data} answer={answer} />{" "}
         <FactsSection
-          facts={facts.filter((f) => f !== headerTarget && !subfleets.some((a) => a.fact === f))}
+          facts={facts.filter((f) => f !== setAside && !subfleets.some((a) => a.fact === f))}
           airline={airline}
           caveat={
             answer.kind === "not_in_programme"

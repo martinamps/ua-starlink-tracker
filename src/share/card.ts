@@ -10,6 +10,7 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { PLANE, STAND, type YearBody } from "../client/year-view";
 import type { Tone } from "../components/ui/tone-classes";
 import { Font } from "./font";
 import { Canvas, type Rgb, hexRgb, textWidth } from "./raster";
@@ -285,6 +286,129 @@ export function drawHangarCard(card: HangarCard): Uint8Array {
   const stamp = `AS OF ${card.asOf}`;
   const stampWidth = textWidth(medium, stamp, 20, 0.12);
   canvas.text(medium, stamp, SHARE_CARD_WIDTH - MARGIN - stampWidth, 586, 20, TEXT, 0.12);
+
+  return canvas.png();
+}
+
+/** A year page's picture: its count at each end over the page's own planes,
+ * parked by type and lit as on its last frame. */
+export interface YearCard extends ShareCard {
+  groups: ReadonlyArray<{
+    body: YearBody;
+    types: ReadonlyArray<{
+      name: string;
+      total: number;
+      atStart: number;
+      planes: readonly unknown[];
+    }>;
+    none: ReadonlyArray<{ total: number }>;
+  }>;
+}
+
+const YEAR_TOP = 262;
+const YEAR_GAP = 40;
+const YEAR_ACROSS: Record<YearBody, number> = { regional: 60, narrowbody: 60, widebody: 46 };
+const YEAR_FILLS = {
+  regional: [hexRgb("#8a5632"), hexRgb("#d0803f")],
+  mainline: [hexRgb("#16658d"), hexRgb("#0ea5e9")],
+  none: hexRgb("#28344a"),
+} as const;
+
+export function drawYearCard(card: YearCard): Uint8Array {
+  const { bold, medium } = loadFonts();
+  const canvas = new Canvas(SHARE_CARD_WIDTH, SHARE_CARD_HEIGHT, BG);
+  const accent = hexRgb(card.accent);
+
+  canvas.rect(0, 0, 12, SHARE_CARD_HEIGHT, accent);
+  const title = printable(bold, `${card.subject}${card.context ? `: ${card.context}` : ""}`);
+  canvas.text(bold, title, MARGIN, 80, fitSize(bold, title, 44, INNER), TEXT);
+
+  const parts = printable(bold, card.figure).split(" ");
+  const size = 104;
+  const space = textWidth(bold, " ", size, -0.02);
+  let x = MARGIN - size * 0.02;
+  parts.forEach((part, i) => {
+    canvas.text(
+      bold,
+      part,
+      x,
+      184,
+      size,
+      [SECONDARY, MUTED, accent][Math.min(i, 2)] ?? accent,
+      -0.02
+    );
+    x += textWidth(bold, part, size, -0.02) + space;
+  });
+  if (card.caption) {
+    const caption = printable(medium, card.caption);
+    canvas.text(medium, caption, MARGIN, 226, fitSize(medium, caption, 24, INNER), SECONDARY);
+  }
+
+  const width = (INNER - YEAR_GAP) / 2;
+  const right = SHARE_CARD_WIDTH - MARGIN;
+  (["regional", "mainline"] as const).forEach((side, i) => {
+    const lit = card.groups
+      .filter((g) => (g.body === "regional") === (side === "regional"))
+      .reduce((n, g) => n + g.types.reduce((m, t) => m + t.planes.length, 0), 0);
+    const words = `${lit} ${side}`;
+    const y = 146 + i * 38;
+    const wide = textWidth(medium, words, 26);
+    canvas.text(medium, words, right - wide, y, 26, TEXT);
+    canvas.roundRect(right - wide - 32, y - 19, 20, 20, 4, YEAR_FILLS[side][1]);
+  });
+  const columns = [["regional", "widebody"], ["narrowbody"]] as const;
+  columns.forEach((bodies, c) => {
+    const left = MARGIN + c * (width + YEAR_GAP);
+    let y = YEAR_TOP;
+    for (const body of bodies) {
+      const group = card.groups.find((g) => g.body === body);
+      if (!group) continue;
+      const across = YEAR_ACROSS[body];
+      const side = width / across;
+      const [atStart, joined] = YEAR_FILLS[body === "regional" ? "regional" : "mainline"];
+      const none = group.none.reduce((n, t) => n + t.total, 0);
+      const blocks = [
+        ...group.types.map((t) => ({
+          name: t.name,
+          total: t.total,
+          atStart: t.atStart,
+          lit: t.planes.length,
+        })),
+        ...(none > 0 ? [{ name: "Other types", total: none, atStart: 0, lit: 0 }] : []),
+      ];
+      for (const b of blocks) {
+        const tally = `${b.lit} of ${b.total}`;
+        canvas.text(medium, printable(medium, b.name), left, y + 13, 15, SECONDARY);
+        canvas.text(medium, tally, left + width - textWidth(medium, tally, 15), y + 13, 15, MUTED);
+        y += 19;
+        const planes: [number[][], number[][], number[][]] = [[], [], []];
+        for (let i = 0; i < b.total; i++) {
+          const px = left + (i % across) * side;
+          const py = y + Math.floor(i / across) * side;
+          planes[i < b.atStart ? 0 : i < b.lit ? 1 : 2].push(
+            PLANE.map((v, k) => (k % 2 ? py : px) + (v * side) / STAND)
+          );
+        }
+        [atStart, joined, YEAR_FILLS.none].forEach((color, i) => {
+          const polygons = planes[i] as number[][];
+          if (polygons.length) canvas.fill(polygons, color);
+        });
+        y += Math.ceil(b.total / across) * side + 3;
+      }
+    }
+  });
+
+  canvas.text(medium, printable(medium, card.domain), MARGIN, 612, 18, MUTED, 0.04);
+  const stamp = `AS OF ${card.asOf}`;
+  canvas.text(
+    medium,
+    stamp,
+    SHARE_CARD_WIDTH - MARGIN - textWidth(medium, stamp, 18, 0.12),
+    612,
+    18,
+    MUTED,
+    0.12
+  );
 
   return canvas.png();
 }

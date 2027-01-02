@@ -59,9 +59,8 @@ describe("Alaska's pace page at its edges", () => {
     expect(withUncalled(" and", s)).toBe("");
   });
 
-  test("a target in Alaska's own words names its year, and the day as our reading", () => {
-    const [, whole] = rolloutTargets("AS");
-    expect(whole.statedWords).toContain("by 2027");
+  test("words that name only a year give the year, and the day as our reading", () => {
+    const whole = { statedWords: "all aircraft connected by 2027", deadline: "2027-12-31" };
     // Beside a figure, "379 counted to Dec 2027" read as a count so far.
     expect(byDay(whole, "Dec 2027")).toBe("by 2027 (read as Dec 2027)");
     expect(byDay(whole, "Dec 31, 2027", "targeted by")).toBe(
@@ -71,6 +70,12 @@ describe("Alaska's pace page at its edges", () => {
       expect(words).not.toContain("counted to");
     const [half] = rolloutTargets("AS");
     expect(byDay(half, "Dec 31, 2026")).toBe("by Dec 31, 2026");
+  });
+
+  test("words that name the end of the year name the day themselves", () => {
+    const [, whole] = rolloutTargets("AS");
+    expect(whole.statedWords).toContain("by the end of 2027");
+    expect(byDay(whole, "Dec 31, 2027")).toBe("by Dec 31, 2027");
   });
 });
 
@@ -104,8 +109,8 @@ describe("hub facts", () => {
 
   test("ZIPAIR is not called complete without the aircraft it is true of", () => {
     const zipair = entry("zipair");
-    expect(factsStage(zipair).label).toBe("Complete (first 8 787s)");
-    expect(factsPageStage(zipair).label).toBe("Complete (first 8 787s)");
+    expect(factsStage(zipair).label).toBe("Complete (first eight 787s)");
+    expect(factsPageStage(zipair).label).toBe("Complete (first eight 787s)");
     expect(factsHeadline(zipair)).not.toMatch(/Rollout Complete|Whole Fleet/);
     expect(factsHeadline(zipair)).toContain("Most of Its 787s");
     expect(zipair.summary).toContain("May 2026 announcement");
@@ -139,7 +144,14 @@ describe("hub pages", () => {
   test("ZIPAIR's row on /airlines and its hub page name the scope of its complete", async () => {
     for (const path of ["/airlines", "/airlines/zipair"]) {
       const { text } = await bodyOf(app, path, HUB);
-      expect(readableText(text), path).toContain("Complete (first 8 787s)");
+      expect(readableText(text), path).toContain("Complete (first eight 787s)");
     }
+  });
+
+  test("WestJet's description in search is whole: it holds what the airline called its Wi-Fi", async () => {
+    const { text } = await bodyOf(app, "/airlines/westjet", HUB);
+    const description = text.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+    expect(description).toMatch(/^WestJet says its Wi-Fi presented by TELUS is on 100-plus 737s /);
+    expect(description).toMatch(/its October 9, 2025 release called it powered by Starlink\.$/);
   });
 });

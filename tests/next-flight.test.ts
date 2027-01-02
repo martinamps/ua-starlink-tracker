@@ -124,7 +124,7 @@ describe("what the page asks", () => {
   test("the day and the leg its own link opens", async () => {
     tomorrowHeld();
     const ask = await asks();
-    expect(ask).toMatchObject({ flightNumber: FN, daysOut: 0, aheadShares: true });
+    expect(ask).toMatchObject({ flightNumber: FN, daysOut: 0, aheadShares: "UA" });
     expect(nextFlightUrl(ask)).toBe(
       "/api/check-flight?flight_number=UA5763&date=2026-12-04&origin=DEN&destination=EWR"
     );
@@ -185,7 +185,7 @@ describe("what it says of the answer", () => {
       expect(found).toMatchObject({ verdict, why, row: { state } });
       expect(found?.kind).toBe(verdict.startsWith("Yes") ? "yes" : "no");
       // The day's own time stands where other days' was printed.
-      expect(found?.row.time).toBe("Fri, Dec 4, 9:10 AM MST");
+      expect(found?.row.time).toBe("9:10 AM MST");
       // Two hours ahead there is no share to give, and the plane can still change.
       expect(found?.trust).toBe("Aircraft can be swapped before departure.");
     });
@@ -207,13 +207,13 @@ describe("what it says of the answer", () => {
     expect(yes?.trust).toStartWith("Aircraft can be swapped before departure");
   });
 
-  test("a plane listed as Starlink and not yet read is a likely yes", async () => {
+  test("a plane listed as Starlink and not yet read is a probable yes", async () => {
     tomorrowHeld();
-    addPlane(db as Database, "N603UX", "Starlink", { aircraft: "ERJ-175" });
-    addFleet(db as Database, "N603UX", "confirmed", { aircraftType: "ERJ-175" });
+    addPlane(db as Database, "N603UX", null, { aircraft: "ERJ-175" });
+    addFleet(db as Database, "N603UX", "unknown", { aircraftType: "ERJ-175" });
     listed([{ tail_number: "N603UX" }]);
     const { found } = await lookUp(await asks());
-    expect(found?.verdict).toBe(`Likely yes for ${ON}`);
+    expect(found?.verdict).toBe(`Probably for ${ON}`);
     expect(found?.kind).toBe("yes");
   });
 
@@ -485,7 +485,7 @@ describe("the days and airports around it", () => {
     expect(ask.next.date).toBe("2026-12-04");
     const { found } = await lookUp(ask, now);
     expect(found?.verdict).toBe("No for UA5763 from LAX to SFO on Friday, December 4, 2026");
-    expect(found?.row.time).toBe("Fri, Dec 4, 7:00 PM PST");
+    expect(found?.row.time).toBe("7:00 PM PST");
   });
 
   test("a day with no route named takes the leg the look-up found", () => {
@@ -659,9 +659,24 @@ describe("the days and airports around it", () => {
       airline: "AS",
       lastUpdated: NOW - 1800,
     });
-    const ask = await asks("/check-flight/AS2304", AS);
-    expect(ask).toMatchObject({ flightNumber: "AS2304", airlineName: "Alaska Airlines" });
-    expect(ask.aheadShares).toBeUndefined();
+    // Only E175s fly it, so today is a yes with nothing to look up.
+    const sent = await createApp(db).dispatch(req("/check-flight/AS2304", AS));
+    const html = await sent.text();
+    expect(jsonIsland(html, "check-flight-undated")).toEqual({ kind: "yes" });
+    expect(html).toMatch(
+      /<strong[^>]*>Yes — every aircraft that flies AS2304 has Starlink<\/strong>/
+    );
+    expect(html).not.toContain('id="check-unheld-date"');
+    // A mainline number's next plane can be either.
+    addFleet(db, "N801XA", "negative", { aircraftType: "Boeing 737-900ER", airline: "AS" });
+    addFlight(db, "N654QX", "AS304", "SEA", TODAY + DAY, {
+      arrivalAirport: "PDX",
+      airline: "AS",
+      lastUpdated: NOW - 1800,
+    });
+    const ask = await asks("/check-flight/AS304", AS);
+    expect(ask).toMatchObject({ flightNumber: "AS304", airlineName: "Alaska Airlines" });
+    expect(ask.aheadShares).toBe("AS");
     expect(ask.wholeTypes).toBeDefined();
     const found = nextFlightAnswer(
       ask,
@@ -680,8 +695,37 @@ describe("the days and airports around it", () => {
       },
       NOW
     );
-    expect(found?.verdict).toBe("Yes for AS2304 from SEA to PDX on Friday, December 4, 2026");
+    expect(found?.verdict).toBe("Yes for AS304 from SEA to PDX on Friday, December 4, 2026");
     expect(found?.why).not.toContain("verified");
+  });
+
+  test("a number that only Starlink aircraft fly is a yes with no plane known", async () => {
+    setSystemTime(new Date(NOW * 1000));
+    db = makeSyntheticDb();
+    listed([]);
+    const app = createApp(db);
+    const ask = {
+      flightNumber: "AS3491",
+      daysOut: 0,
+      airlineName: "Alaska Airlines",
+      next: {
+        origin: "SAN",
+        destination: "FAT",
+        date: "2026-12-04",
+        zone: "America/Los_Angeles",
+        expected: TODAY,
+      },
+    } as unknown as NextFlightAsk;
+    const body = (await jsonOf(app, nextFlightUrl(ask), AS)) as CheckFlightBody;
+    expect(body).toMatchObject({ confidence: "type", hasStarlink: null });
+    const found = nextFlightAnswer(ask, body, NOW);
+    const day = await app.dispatch(req("/check-flight/AS3491/2026-12-04", AS));
+    expect(await day.text()).toContain(found?.verdict as string);
+    expect(found).toMatchObject({
+      verdict: "Yes — every aircraft that flies AS3491 has Starlink",
+      kind: "yes",
+    });
+    expect(found?.trust).toBeUndefined();
   });
 });
 

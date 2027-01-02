@@ -20,6 +20,7 @@ import {
 } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { airportPlaceName } from "../src/utils/airport-names";
+import { NAMES_BEYOND_TABLE } from "../src/utils/airport-other-names";
 import { resolveAirport } from "../src/utils/airport-search";
 import { airportTimezone } from "../src/utils/airport-tz";
 import { bodyOf, elementAttrs, jsonOf, openSnapshot, readableText } from "./helpers";
@@ -29,7 +30,7 @@ const AS = SITES.alaska.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
 
 type Pair = { origin: string; destination: string };
-type Plan = { itineraries: unknown[]; message?: string };
+type Plan = { itineraries: { via: string[] }[]; message?: string };
 
 /** The inner markup of the element carrying `id`, up to the next marker. */
 function between(html: string, id: string, next: string): string {
@@ -82,18 +83,33 @@ describe("a search named in the planner's address", () => {
   }
 
   test("the plan is drawn in the page, card for card with /api/plan-route", async () => {
-    const { pair, body } = await pairWhere<Plan>(
-      "/api/plan-route",
-      UA,
-      uaPairs,
-      (b) => (b.itineraries?.length ?? 0) > 0
+    const { pair, body } = await pairWhere<Plan>("/api/plan-route", UA, uaPairs, (b) =>
+      (b.itineraries ?? []).some((it) => it.via.length > 0)
     );
     const html = await page(`/route-planner?${query(pair)}`);
     const cards = resultsOf(html).match(/class="itin-card /g) ?? [];
-    expect(cards.length).toBe(body.itineraries.length);
+    // The list above speaks for the nonstops, where there is one.
+    const listed = boardOf(html).includes('<tr class="align-top">');
+    expect(cards.length).toBe(body.itineraries.filter((it) => it.via.length > 0 || !listed).length);
     expect(elementAttrs(html, "route-form")["data-drawn"]).toBe("");
     expect(elementAttrs(html, "origin").value).toBe(pair.origin);
     expect(elementAttrs(html, "destination").value).toBe(pair.destination);
+  });
+
+  test("with a date, a nonstop is a row of the board above and no card", async () => {
+    const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const dated = (p: Pair) => query(p, `date=${day}`);
+    let seen = 0;
+    for (const pair of uaPairs) {
+      const body = (await jsonOf(app, `/api/plan-route?${dated(pair)}`, UA)) as Plan;
+      if (!body.itineraries.some((it) => it.via.length === 0)) continue;
+      const html = await page(`/route-planner?${dated(pair)}`);
+      if (!boardOf(html).includes('<tr class="align-top">')) continue;
+      const cards = resultsOf(html).match(/class="itin-card /g) ?? [];
+      expect(cards.length).toBe(body.itineraries.filter((it) => it.via.length > 0).length);
+      if (++seen === 3) break;
+    }
+    expect(seen).toBeGreaterThan(0);
   });
 
   test("the nonstop board is drawn row for row with /api/route-flights, cards left to fetch", async () => {
@@ -129,7 +145,7 @@ describe("a search named in the planner's address", () => {
     }
   });
 
-  test("a code the names table lacks gets no name, never another airport's", async () => {
+  test("a code the names table lacks gets its own name or none, never another airport's", async () => {
     // Read as typed text, AZO (Kalamazoo) found "Santa Maria, Azores", YAK
     // (Yakutat) "Yakima" and BUS "Houston Bush Intercontinental".
     const held = uaPairs.find((p) => airportPlaceName(p.destination)) as Pair;
@@ -144,7 +160,7 @@ describe("a search named in the planner's address", () => {
         const html = await page(path);
         const id = path.includes(`origin=${code}`) ? "origin" : "destination";
         expect(elementAttrs(html, id).value, path).toBe(code);
-        expect(hintOf(html, id), path).toBe("");
+        expect(hintOf(html, id), path).toBe(NAMES_BEYOND_TABLE[code] ?? "");
       }
     }
     // Every airport on record that the names table lacks, and one it holds.
@@ -161,7 +177,7 @@ describe("a search named in the planner's address", () => {
           const html = await page(`/route-planner?origin=${code}`);
           if (elementAttrs(html, "origin").value !== code) continue;
           unnamed++;
-          expect(hintOf(html, "origin"), code).toBe("");
+          expect(hintOf(html, "origin"), code).toBe(NAMES_BEYOND_TABLE[code] ?? "");
         }
       }
     }
@@ -309,7 +325,7 @@ describe("a search named in the planner's address", () => {
       expect(elementAttrs(html, "route-form")["data-drawn"]).toBe("");
     });
 
-    test("How it works says what the odds are made of: the aircraft type, never a flight's history", async () => {
+    test("How it works says what the odds are made of: the aircraft type and a flight's own departures, no history model", async () => {
       expect(cfg.flightHistoryModel).toBe(false);
       // The rule, read from the answers themselves: every row's odds are its
       // subfleet's share of aircraft with Starlink, and none rests on history.
@@ -329,7 +345,7 @@ describe("a search named in the planner's address", () => {
 
       const how = howOf(await page("/route-planner", AS));
       expect(how).toContain(
-        "Odds come from the aircraft type, not from each flight's own history."
+        "Odds come from the aircraft type and, where we have seen enough, the flight's own recent departures."
       );
       expect(how).toContain("we show each kind's share");
       expect(how).not.toContain("has used recently");

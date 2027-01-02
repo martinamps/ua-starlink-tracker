@@ -41,6 +41,7 @@ import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { createApp } from "../src/server/app";
 import { airportLocalDate } from "../src/utils/airport-tz";
 import { addFlight, jsonIsland, makeSyntheticDb, req } from "./helpers";
+import { expectLastingDescription } from "./lasting-description";
 
 const AS_HOST = SITES.alaska.canonicalHost;
 const UA_HOST = "unitedstarlinktracker.com";
@@ -398,10 +399,10 @@ async function page(d: Database, path: string, host = AS_HOST) {
       .replace(/&#x27;/g, "'")
       .replace(/&amp;/g, "&")
   );
-  const description = (html.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "").replace(
-    /&#x27;/g,
-    "'"
-  );
+  const meta = (name: string) =>
+    (
+      html.match(new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)"`))?.[1] ?? ""
+    ).replace(/&#x27;/g, "'");
   return {
     status: res.status,
     html,
@@ -411,7 +412,8 @@ async function page(d: Database, path: string, host = AS_HOST) {
     kind: html.includes('id="check-flight-undated"')
       ? (jsonIsland(html, "check-flight-undated") as { kind: string }).kind
       : null,
-    description,
+    shared: meta("og:description"),
+    search: meta("description"),
   };
 }
 
@@ -436,14 +438,15 @@ describe.each(CLOCKS)("an unlisted plane's flight, at %s", (iso) => {
     expect(p.opening).toStartWith("Not yet: as of ");
     expect(p.opening).toContain("Alaska Airlines flight AS700 from SEA to LAX on ");
     expect(p.opening).toContain(
-      ` is assigned N500AS, a 737-800. Alaska's own chart (${chartDate(now)}) counts none of its 4 737-800s as connected.`
+      ` is assigned N500AS, a 737-800. Alaska's own chart (${chartDate(now)}) counts none of its 4 Boeing 737-800s as connected.`
     );
     expect(p.verdict).toBe("no");
     expect(p.kind).toBe("no");
-    expect(p.description).toStartWith("Not yet: as of ");
-    expect(p.description).toContain("AS700 SEA–LAX on ");
-    expect(p.description).toMatch(/is assigned N500AS, a 737-800\. Alaska's (own chart|count) \(/);
-    expect(p.description.length).toBeLessThanOrEqual(158);
+    expect(p.shared).toStartWith("Not yet: as of ");
+    expect(p.shared).toContain("AS700 SEA–LAX on ");
+    expect(p.shared).toMatch(/is assigned N500AS, a 737-800\. Alaska's (own chart|count) \(/);
+    expect(p.shared.length).toBeLessThanOrEqual(158);
+    expectLastingDescription(p.search);
     expect(p.header).not.toContain("text-success");
   });
 
@@ -453,13 +456,14 @@ describe.each(CLOCKS)("an unlisted plane's flight, at %s", (iso) => {
     const p = await page(d, "/check-flight/AS710");
     expect(p.opening).toStartWith("About 40% chance: as of ");
     expect(p.opening).toContain(
-      ` is assigned N900AS, a 737 MAX 9. Alaska's own chart (${chartDate(now)}) counts 2 of its 5 737 MAX 9s as connected.`
+      ` is assigned N900AS, a 737 MAX 9. Alaska's own chart (${chartDate(now)}) counts 2 of its 5 Boeing 737 MAX 9s as connected.`
     );
     expect(p.verdict).toBe("likely");
     expect(p.kind).toBe("likely");
-    expect(p.description.length).toBeLessThanOrEqual(158);
-    expect(p.description).toStartWith("About 40% chance: as of ");
-    expect(p.description).toMatch(
+    expect(p.shared.length).toBeLessThanOrEqual(158);
+    expectLastingDescription(p.search);
+    expect(p.shared).toStartWith("About 40% chance: as of ");
+    expect(p.shared).toMatch(
       /Alaska's (own chart \(.*\) counts 2 of its 5|count \(.*\): 2 of 5) 737 MAX 9s/
     );
   });
@@ -470,10 +474,10 @@ describe.each(CLOCKS)("an unlisted plane's flight, at %s", (iso) => {
     const p = await page(d, "/check-flight/AS720");
     expect(p.opening).toStartWith("Not yet: as of ");
     expect(p.opening).toContain(
-      "counts 2 of its 4 737 MAX 8s as connected. We name 2 of them by tail, and N802AS is not one."
+      "counts 2 of its 4 Boeing 737 MAX 8s as connected. We name 2 of them by tail, and N802AS is not one."
     );
     expect(p.verdict).toBe("no");
-    expect(p.description).toMatch(/(N802AS is not one|2 of 4 connected, all on our list)\.$/);
+    expect(p.shared).toMatch(/(N802AS is not one|2 of 4 connected, all on our list)\.$/);
   });
 
   test("a 737-700, a type the chart has no line for: not yet, by our own count of it", async () => {
@@ -485,11 +489,11 @@ describe.each(CLOCKS)("an unlisted plane's flight, at %s", (iso) => {
     expect(p.verdict).toBe("no");
   });
 
-  test("a listed MAX 8 flying the slot keeps its own yes", async () => {
+  test("a listed MAX 8 flying the slot keeps its own likely yes", async () => {
     const { d, now } = await alaska(iso);
     polled(d, "N800AS", [["AS730", now + 4 * HOUR]]);
     const p = await page(d, "/check-flight/AS730");
-    expect(p.opening).toStartWith("Yes: as of ");
+    expect(p.opening).toStartWith("Likely yes: as of ");
     expect(p.opening).toContain(
       "is assigned N800AS, a 737 MAX 8 on our list of Starlink aircraft."
     );
@@ -612,7 +616,8 @@ describe("what the type answer leaves alone", () => {
         seenAt: now,
         byType: {
           probability: 0,
-          counted: "Alaska's own chart (Dec 1, 2026) counts none of its 59 737-800s as connected.",
+          counted:
+            "Alaska's own chart (Dec 1, 2026) counts none of its 59 Boeing 737-800s as connected.",
           count: {
             airline: "Alaska",
             aircraft: "737-800",
@@ -625,7 +630,7 @@ describe("what the type answer leaves alone", () => {
       },
     } satisfies FlightFacts;
     expect(JSON.parse(flightAnswerKey(facts)).firm).toBeNull();
-    // The snippet keeps the count: whole, then its figures, then whose it is.
+    // The share text keeps the count: whole, then its figures, then whose it is.
     const snippet = firmDescription(facts, facts.nextAssigned, 158);
     expect(snippet.length).toBeLessThanOrEqual(158);
     expect(snippet).toStartWith("Not yet: as of ");

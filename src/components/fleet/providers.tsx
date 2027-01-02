@@ -17,7 +17,7 @@ export const PROVIDER_ORDER: WifiProvider[] = [
 
 export const PROVIDER_LABEL: Record<WifiProvider, string> = {
   starlink: "Starlink",
-  starlink_listed: "Starlink (listed, not yet verified)",
+  starlink_listed: "Probably Starlink (listed, not yet verified)",
   viasat: "Viasat",
   panasonic: "Panasonic",
   thales: "Thales",
@@ -43,8 +43,9 @@ export function providerLabels(scope: "tail" | "type" | "mixed"): Record<WifiPro
   return {
     ...PROVIDER_LABEL,
     // No check reads Wi-Fi off these airlines' sites, so "not yet" would
-    // promise one; the hub mixes both and keeps the united wording.
-    ...(scope === "type" && { starlink_listed: "Starlink (listed, not confirmed)" }),
+    // promise one; the hub mixes both, so its words promise nothing of any.
+    starlink_listed:
+      scope === "type" ? "Starlink (listed, not confirmed)" : "Starlink (listed, not yet verified)",
     unknown: scope === "type" ? "No per-aircraft data" : "No data yet",
   };
 }

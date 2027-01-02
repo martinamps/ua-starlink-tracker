@@ -62,18 +62,18 @@ describe("a counted listing our checks have not settled", () => {
       "1 of 1 read Starlink"
     );
     expect(m.note).toBe(
-      "One check of ours on united.com read Starlink on it. Our checks of united.com have not settled on Starlink for this aircraft yet. It is in our count."
+      "The community fleet sheet has listed this aircraft with Starlink since January 1, 2026. One check of ours on united.com read Starlink on it. Our checks of united.com have not settled on Starlink for this aircraft yet. It is in our count."
     );
     expect(m.note).not.toContain("has not confirmed");
   });
 
   test("several reads are counted", () => {
-    expect(model("N2TWO").note).toStartWith("2 checks of ours on united.com read Starlink on it.");
+    expect(model("N2TWO").note).toContain(" 2 checks of ours on united.com read Starlink on it.");
   });
 
   test("a plane with no check keeps the plain wording", () => {
     expect(model("N3NIL").note).toBe(
-      "Our own check of united.com has not confirmed it yet. It is in our count."
+      "The community fleet sheet has listed this aircraft with Starlink since January 1, 2026. We haven't verified it on united.com yet. It is in our count."
     );
   });
 });

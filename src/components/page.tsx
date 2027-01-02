@@ -36,7 +36,7 @@ import { HeaderStatStrip, PopularFlightsLinks, PopularRoutesLinks, ShareCardLink
 import { Faq, homeFaqItems, homeFaqSections } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { AircraftList } from "./home/aircraft-list";
-import { homeHeadline } from "./home/headline";
+import { countSplit, homeHeadline, homeOffer } from "./home/headline";
 import { HomeInAir, type HomeInAirData } from "./home/in-air";
 import { AirportBars } from "./home/rollout";
 import { HomeRouteSearch } from "./home/route-search";
@@ -59,6 +59,7 @@ interface PageProps {
   recentInstalls?: RecentInstall[];
   /** Counted tails the tier rule calls "listed"; the aircraft list marks them as /fleet does. */
   listedTails?: readonly string[];
+  likelyTails?: readonly string[];
   flightsByTail?: Record<string, Flight[]>;
   airportDepartures?: AirportDepartures;
   /** An airport's page where it indexes, else null (plain text). */
@@ -70,6 +71,7 @@ interface PageProps {
   targets?: TargetProjection[];
   /** Installs per calendar week, oldest first (rollout sparkline). */
   weeklyInstalls?: number[];
+  listQuietSince?: string | null;
   /** Pre-rendered share card path; null until the nightly batch produced one. */
   shareCard?: string | null;
   pageLinks?: Link[];
@@ -80,6 +82,7 @@ interface PageProps {
   hubLinks?: HubHomeLinks;
   /** Hub only: the flight form's number, as typed (hubFormNumber). */
   typedFlightNumber?: string;
+  typedDate?: string;
   flownAirports?: HeroProps["flownAirports"];
   /** The tenant's programme headline (with partner fleets); replaces the
    * starlink/total pair in every count the page states. */
@@ -109,6 +112,7 @@ export function buildContentStats(input: {
   targets?: TargetProjection[];
   installs30d?: number;
   weeklyInstalls?: number[];
+  listQuietSince?: string | null;
   lastUpdated?: string;
   perAirline?: PerAirlineStat[];
   programme?: ProgrammeHeadline | null;
@@ -121,6 +125,7 @@ export function buildContentStats(input: {
     noun: programme?.noun,
     airlineCount: programme?.airlineCount,
     chartGaps: programme?.chartGaps,
+    chartTypes: programme?.chartTypes,
     chartRefused: programme?.chartRefused,
     partners: programme?.partners.map((p) => ({
       label: p.label,
@@ -134,6 +139,7 @@ export function buildContentStats(input: {
     targets: input.targets,
     installs30d: input.installs30d,
     weeklyInstalls: input.weeklyInstalls,
+    listQuietSince: input.listQuietSince,
     asOf: longDate(input.lastUpdated),
     perAirline: input.perAirline,
   };
@@ -157,7 +163,7 @@ export function widebodyCount(
 /**
  * A dated, citable count for heroes without the rollout panel (Hawaiian,
  * Qatar), whose panel would otherwise carry id="starlink-stat". Dated from the
- * data's lastUpdated, never request time. Airline sites only: the hub has no
+ * day the count is from, never request time. Airline sites only: the hub has no
  * single-fleet number. Where the roster counts types the programme excludes,
  * it states the count alone. An airline known by aircraft type has a sum of
  * fleet-list rows, not a count of installs, so its sentence says what was
@@ -216,13 +222,13 @@ function orderedAircraft(starlink: Aircraft[], flightsByTail: Record<string, Fli
 /**
  * What the home form answers, said before a first-time reader types: any date,
  * and when the answer firms up. Only where the verifier reads the airline's own
- * Wi-Fi listing does a line say when the aircraft is assigned and the yes or no
- * is firm (how-to-check-page.tsx keeps the same rule); elsewhere the answer is
+ * Wi-Fi listing does a line say when the aircraft is assigned and answered for
+ * itself (how-to-check-page.tsx keeps the same rule); elsewhere the answer is
  * about the aircraft once flight data names it. "Odds" only where the check
  * gives a number before the aircraft is known (oddsBeforeAircraft).
  */
 export function homeFormReach(cfg: AirlineConfig): string {
-  if (verifierReadsWifi(cfg)) return "Odds for any date, firm yes or no about 2 days out.";
+  if (verifierReadsWifi(cfg)) return "Odds for any date, your plane about 2 days out.";
   return oddsBeforeAircraft(cfg)
     ? "Odds for any date, firmer once the plane is known."
     : "Any date, firmer once the plane is known.";
@@ -232,14 +238,23 @@ function HomeTitle({ site, stats }: { site: SiteConfig; stats: ContentStats }) {
   const cfg = site.scope === "ALL" ? undefined : AIRLINES[site.scope];
   const headline =
     cfg && homeHeadline(cfg, stats.starlinkCount, stats.totalCount, stats.airlineCount);
-  if (!headline) return <>{site.brand.heading ?? site.brand.title}</>;
+  const counted = headline && {
+    name: headline.name,
+    line: `${headline.count} planes have Starlink${headline.owner ? `, per ${headline.owner}` : ""}`,
+  };
+  const head = (cfg && homeOffer(cfg, stats.starlinkCount)) ?? counted;
+  if (!head) return <>{site.brand.heading ?? site.brand.title}</>;
   return (
     <>
-      {headline.name}
+      {head.name}
       <span className="sr-only">: </span>
-      <span className="mt-1 block text-xl text-secondary sm:text-2xl">
-        {`${headline.count} planes have Starlink${headline.owner ? `, per ${headline.owner}` : ""}`}
-      </span>
+      <span className="mt-1 block text-xl text-secondary sm:text-2xl">{head.line}</span>
+      {stats.split && !headline?.owner && (
+        <>
+          <span className="sr-only">: </span>
+          <span className="mt-1 block text-sm font-normal text-muted">{stats.split}</span>
+        </>
+      )}
     </>
   );
 }
@@ -255,6 +270,7 @@ export default function Page({
   perAirlineStats,
   recentInstalls,
   listedTails,
+  likelyTails,
   flightsByTail = {},
   airportDepartures,
   airportHref,
@@ -263,12 +279,14 @@ export default function Page({
   installsPaceWindow,
   targets,
   weeklyInstalls,
+  listQuietSince,
   shareCard,
   pageLinks,
   popularFlights = [],
   popularRoutes = [],
   hubLinks,
   typedFlightNumber,
+  typedDate,
   flownAirports,
   programme,
   fleetTypes,
@@ -279,7 +297,8 @@ export default function Page({
   sinceVisit,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
-  const stats = buildContentStats({
+  const cfg = site.scope === "ALL" ? null : AIRLINES[site.scope];
+  const built = buildContentStats({
     starlinkCount: aircraft.length,
     totalCount: total,
     fleetStats,
@@ -288,11 +307,13 @@ export default function Page({
     targets,
     installs30d,
     weeklyInstalls,
+    listQuietSince,
     lastUpdated,
     perAirline: perAirlineStats,
     programme,
     widebody: widebodyCount(fleetTypes),
   });
+  const stats = { ...built, split: cfg && countSplit(cfg, fleetStats) };
   const features = site.features;
   // The hub has checkFlightPage off and siteAirline() throws there.
   const airline = features.checkFlightPage ? siteAirline(site) : null;
@@ -373,6 +394,7 @@ export default function Page({
         recentInstalls={recentInstalls}
         hubLinks={hubLinks}
         typedFlightNumber={typedFlightNumber}
+        typedDate={typedDate}
         flownAirports={flownAirports}
         fleetTypes={fleetTypes}
         statSentence={site.scope !== "ALL" ? <StatSentence site={site} stats={stats} /> : null}
@@ -393,6 +415,7 @@ export default function Page({
         aircraft={aircraft}
         content={content}
         listedTails={listedTails}
+        likelyTails={likelyTails}
         airlineByTail={airlineByTail}
         flightsByTail={flightsByTail}
         permalinkAirline={airline}

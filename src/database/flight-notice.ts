@@ -147,6 +147,14 @@ export interface NoticeLeg {
   tail: string;
   aircraft: string | null;
   starlink: boolean | null;
+  /** The page answers "Probably": the plane is listed and not verified. */
+  probably?: true;
+  /** The page answers "Likely yes": the plane is on our list alone. */
+  likely?: true;
+  /** Beside `likely`: the page says no more than that a Starlink plane is planned. */
+  planned?: true;
+  /** The page answers "Not confirmed": listed, and our checks read otherwise. */
+  unconfirmed?: true;
   departure_time: number | null;
 }
 
@@ -202,12 +210,20 @@ function expiresAt(depDate: string, legs: NoticeLeg[]): number {
 const toldOf = (legs: NoticeLeg[]): Told =>
   Object.fromEntries(legs.map((l) => [l.dep, { tail: l.tail, starlink: l.starlink }]));
 
-const starlinkWords = (s: boolean | null) =>
-  s === true
-    ? "It has Starlink."
-    : s === false
-      ? "It doesn't have Starlink."
-      : "We don't know its Wi-Fi yet.";
+const starlinkWords = ({ starlink: s, probably, likely, planned, unconfirmed }: NoticeLeg) =>
+  unconfirmed
+    ? "It is listed with Starlink but our checks don't confirm it, so don't count on it."
+    : s === true
+      ? probably
+        ? "It probably has Starlink: it is listed, not yet verified."
+        : planned
+          ? "A Starlink plane is planned (listed, not confirmed), but this can still change."
+          : likely
+            ? "It likely has Starlink: it is listed, not confirmed."
+            : "It has Starlink."
+      : s === false
+        ? "It doesn't have Starlink."
+        : "We don't know its Wi-Fi yet.";
 
 export interface NoticePayload {
   title: string;
@@ -243,15 +259,13 @@ export function noticeFor(
     const where = legs.length > 1 && leg.arr ? `${leg.dep} → ${leg.arr}: ` : "";
     if (!before) {
       kinds.add("assigned");
-      lines.push(`${where}${plane} is assigned. ${starlinkWords(leg.starlink)}`);
+      lines.push(`${where}${plane} is assigned. ${starlinkWords(leg)}`);
     } else if (before.tail !== leg.tail) {
       kinds.add("swap");
-      lines.push(
-        `${where}Plane changed from ${before.tail} to ${plane}. ${starlinkWords(leg.starlink)}`
-      );
+      lines.push(`${where}Plane changed from ${before.tail} to ${plane}. ${starlinkWords(leg)}`);
     } else if (before.starlink !== leg.starlink) {
       kinds.add("answer");
-      lines.push(`${where}${plane}: ${starlinkWords(leg.starlink)}`);
+      lines.push(`${where}${plane}: ${starlinkWords(leg)}`);
     }
   }
   if (kinds.size === 0) return null;

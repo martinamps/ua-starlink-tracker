@@ -3,14 +3,16 @@ import { homeHeadline } from "../../components/home/headline";
 import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
 import { fmt, longSourceDate, pct } from "../../components/ui/format";
+import { chartTypeName } from "../chart-fact";
 import {
   BY_TYPE_METHOD,
   leadCount,
+  listed,
   ownCountAsOf,
   partnerIsByType,
   statsParts,
 } from "../published-count";
-import { AIRLINES, airlineHomeUrl } from "../registry";
+import { AIRLINES } from "../registry";
 import { fleetTargetSentence } from "./fleet-target";
 import type { AirlineContent, ContentStats, HeroProps } from "./index";
 import { freeAndFleetNote } from "./opening-note";
@@ -29,13 +31,17 @@ const chartMainline = (s: ContentStats) =>
     ? `Alaska's own chart counts ${fmt(s.chartGaps.mainline.connected)} mainline jets ${ownCountAsOf(s.chartGaps)} and doesn't say which. `
     : "";
 
+/** Few enough of a group that "most don't" holds whichever total is right:
+ * our fleet list and Alaska's chart differ by a dozen jets. */
+const few = (n: number, total: number) => n * 5 < total * 2;
+
 const complete = (g: { starlink: number; total: number }) => g.total > 0 && g.starlink === g.total;
 
 /**
  * How far the mainline jets are, by the larger of the tails named here and
  * Alaska's chart: the chart names no aircraft, so it passes half long before
  * the named count does. Over our own fleet list, which is the larger total
- * (it keeps the 737-700s the chart leaves out), with a band around half so
+ * (it keeps any type the chart leaves out), with a band around half so
  * neither "most" is said on a margin the two totals disagree over.
  *
  * "unknown" is said where no share can be: no mainline jet is on the fleet
@@ -53,7 +59,7 @@ function mainlineProgress(s: ContentStats): {
   if (main.total === 0) return { state: "unknown", chart: null };
   if (complete(main)) return { state: "all", chart: null };
   const band = (n: number) =>
-    n * 5 < main.total * 2 ? "few" : n * 5 > main.total * 3 ? "most" : "half";
+    few(n, main.total) ? "few" : n * 5 > main.total * 3 ? "most" : "half";
   const gaps = s.chartGaps;
   const charted = gaps?.mainline?.connected ?? 0;
   const named = band(main.starlink);
@@ -63,12 +69,96 @@ function mainlineProgress(s: ContentStats): {
   return { state, chart };
 }
 
-/** The fleets that are finished, in the words a traveller knows them by. */
+/** No line of Alaska's chart for these types lists an aircraft as pending. */
+const noneCharted = (s: ContentStats, families: readonly string[]) =>
+  (s.chartTypes?.types ?? []).every((t) => !families.includes(t.family) || t.connected === t.total);
+
+const partnerFamilies = (label: string) =>
+  AIRLINES.AS.programmePartners?.partners.find((p) => p.label === label)?.families ?? [];
+
+/** The fleets that are finished, in the words a traveller knows them by: whole
+ * on our list, with nothing pending on Alaska's chart where there is one. */
 function finishedFleets(s: ContentStats): string[] {
   return [
-    ...(complete(regional(s)) ? ["every regional E175"] : []),
-    ...(s.partners ?? []).filter(complete).map((p) => `every ${p.label.replace(" & ", " and ")}`),
+    ...(complete(regional(s)) && noneCharted(s, ["E175"]) ? ["every regional E175"] : []),
+    ...(s.partners ?? [])
+      .filter((p) => complete(p) && noneCharted(s, partnerFamilies(p.label)))
+      .map((p) => `every ${p.label.replace(" & ", " and ")}`),
   ];
+}
+
+/** Whether there is a count and a date for the page to open with. Gated on
+ * the H1's own headline, chart included: an H1 giving Alaska's figure always
+ * has a line under it, even where our ratio has none. */
+const canOpen = (s: ContentStats) =>
+  Boolean(s.asOf && homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount, s.airlineCount));
+
+/**
+ * The opening by aircraft type, which is what a traveller can act on: under
+ * the two counts alone, readers took a 737-900 for nearly even odds.
+ *
+ * "Every" holds only for a type that is whole on Alaska's chart and on our
+ * fleet list: a chart is up to a month behind a new aircraft, and our list can
+ * lack one the chart has as pending. If any regional or Hawaiian type falls
+ * short, or most of the chart's 737s are no longer without it, this is null
+ * and the counts open the page, so no type goes missing without a word.
+ */
+function openingByType(s: ContentStats): string | null {
+  if (!canOpen(s) || !s.chartTypes) return null;
+  const { asOf, types } = s.chartTypes;
+  const regionals = types.filter((t) => t.segment === "express");
+  const partners = types
+    .filter((t) => t.segment === "partner")
+    .sort((a, b) => b.total - a.total || a.family.localeCompare(b.family));
+  const whole = [...regionals, ...partners].every(
+    (t) =>
+      complete({ starlink: t.connected, total: t.total }) &&
+      complete({ starlink: t.ours.equipped, total: t.ours.total })
+  );
+  if (regionals.length === 0 || !whole) return null;
+  const jets = types.filter((t) => t.family.startsWith("B737"));
+  // A tail we name counts too, where the chart is behind it.
+  const fitted = jets.reduce((n, t) => n + Math.max(t.connected, t.ours.equipped), 0);
+  const total = jets.reduce((n, t) => n + t.total, 0);
+  if (!few(fitted, total)) return null;
+  const named = (ts: typeof types) => listed(ts.map((t) => chartTypeName(t.family)));
+  // "Every" twice: "every regional E175, Hawaiian A330 and A321neo" left
+  // readers unsure whose the A321neo was.
+  const planes = [
+    `every regional ${named(regionals)}`,
+    ...(partners.length > 0 ? [`every Hawaiian ${named(partners)}`] : []),
+  ].join(" and ");
+  return `As of ${longSourceDate(asOf)}, ${planes} has Starlink, by Alaska's count. Most 737s don't yet.`;
+}
+
+/**
+ * The H1's count said in full and dated: where Alaska's chart counts more than
+ * we name, the H1 gives it and this opens with it, then gives our count as
+ * what it is; else our count, and what part of it is known only by aircraft
+ * type.
+ */
+function countSentences(s: ContentStats): string {
+  const noun = s.noun ?? "Alaska aircraft";
+  // What the type rules settle: Alaska's own E175s (alaskaTypeToWifi) and
+  // the partner's by-type jets. The rest are named tail by tail.
+  const byType = [
+    ...(regional(s).starlink > 0 ? [`${fmt(regional(s).starlink)} Alaska regional E175s`] : []),
+    ...(s.partners ?? [])
+      .filter((p) => p.starlink > 0 && partnerIsByType(AIRLINES.AS, p.label))
+      .map((p) => `${fmt(p.starlink)} ${p.label}`),
+  ];
+  const share = statsParts(AIRLINES.AS, s) ? "" : ` (${pct(s.starlinkCount, s.totalCount)})`;
+  const parts = byType.length
+    ? `, including ${byType.join(" and ")} counted by aircraft type, not checked plane by plane`
+    : "";
+  const lead = leadCount(s).own;
+  if (lead) {
+    const theirs = `As of ${longSourceDate(lead.asOf)}, Alaska's own count is ${fmt(lead.connected)} of ${fmt(lead.total)} ${noun} with Starlink Wi-Fi.`;
+    return homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount)
+      ? `${theirs} As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} on our fleet list${share}${parts}.`
+      : theirs;
+  }
+  return `As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} ${noun} on our fleet list${share} with Starlink Wi-Fi${parts}.`;
 }
 
 const ASHero = ({ stats, fleetTypes }: HeroProps) => {
@@ -90,14 +180,20 @@ const ASHero = ({ stats, fleetTypes }: HeroProps) => {
       ]}
     >
       {types && (
-        // "Not yet" would contradict Alaska's own chart, which counts
-        // aircraft of some of these types that no source names by tail.
+        // Without a chart to say so, "not yet" would claim more than we know:
+        // Alaska counts aircraft that no source names by tail.
         <TypeShareList
           families={types.families}
           typeLinks={new Map(types.typeLinks.map((l) => [l.family, l]))}
           notYetLabel="None named by tail yet"
           linkNotYet
           airlineCounts={types.airlineCounts}
+          chart={
+            stats.chartTypes && {
+              owner: AIRLINES.AS.shortName,
+              connected: new Map(stats.chartTypes.types.map((t) => [t.family, t.connected])),
+            }
+          }
         />
       )}
     </RolloutPanel>
@@ -146,38 +242,10 @@ const whichPlanes = (s: ContentStats) => (
 export const content: AirlineContent = {
   headerStats: [],
 
-  // The H1's count said in full and dated: where Alaska's chart counts more
-  // than we name, the H1 gives it and this line opens with it, then gives our
-  // count as what it is; else our count, and what part of it is known only by
-  // aircraft type.
-  opening: (s) => {
-    // Gated on the H1's own headline, chart included: an H1 giving Alaska's
-    // figure always has this line under it, even where our ratio has none.
-    if (!s.asOf || !homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount, s.airlineCount)) {
-      return null;
-    }
-    const noun = s.noun ?? "Alaska aircraft";
-    // What the type rules settle: Alaska's own E175s (alaskaTypeToWifi) and
-    // the partner's by-type jets. The rest are named tail by tail.
-    const byType = [
-      ...(regional(s).starlink > 0 ? [`${fmt(regional(s).starlink)} Alaska regional E175s`] : []),
-      ...(s.partners ?? [])
-        .filter((p) => p.starlink > 0 && partnerIsByType(AIRLINES.AS, p.label))
-        .map((p) => `${fmt(p.starlink)} ${p.label}`),
-    ];
-    const share = statsParts(AIRLINES.AS, s) ? "" : ` (${pct(s.starlinkCount, s.totalCount)})`;
-    const parts = byType.length
-      ? `, including ${byType.join(" and ")} counted by aircraft type, not checked plane by plane`
-      : "";
-    const lead = leadCount(s).own;
-    if (lead) {
-      const theirs = `As of ${longSourceDate(lead.asOf)}, Alaska's own count is ${fmt(lead.connected)} of ${fmt(lead.total)} ${noun} with Starlink Wi-Fi.`;
-      return homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount)
-        ? `${theirs} As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} on our fleet list${share}${parts}.`
-        : theirs;
-    }
-    return `As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} ${noun} on our fleet list${share} with Starlink Wi-Fi${parts}.`;
-  },
+  // Which planes have it, where both lists bear that out; else the counts.
+  opening: (s) => (canOpen(s) ? (openingByType(s) ?? countSentences(s)) : null),
+
+  openingCounts: (s) => (openingByType(s) ? countSentences(s) : null),
 
   // "Atmos Rewards" with "Whole fleet" wraps at 360 px, where the answer
   // sentence already runs eight rows; the menu's own word keeps it one row.
@@ -186,8 +254,11 @@ export const content: AirlineContent = {
   // Is it there, and which planes, in two sentences. Who it is free for is
   // the note's, one line up at every width: said here too, a phone would read
   // it on both sides of the form and a laptop on two lines running. No count:
-  // the panel below gives ours beside Alaska's.
+  // the panel below gives ours beside Alaska's. Where the opening already says
+  // which planes, only the first of the two.
   intro: (s) => {
+    const replacing = "Alaska Airlines is replacing its paid Intelsat Wi-Fi with Starlink.";
+    if (openingByType(s)) return replacing;
     const done = finishedFleets(s);
     const { state, chart } = mainlineProgress(s);
     const byChart = chart ? ", by Alaska's own count" : "";
@@ -200,7 +271,7 @@ export const content: AirlineContent = {
     }[state];
     return (
       <>
-        Alaska Airlines is replacing its paid Intelsat Wi-Fi with Starlink.{" "}
+        {replacing}{" "}
         {done.length > 0 ? (
           <>
             {done.join(" and ").replace(/^e/, "E")} has it{rest ? `; ${rest}` : ""}.
@@ -297,8 +368,11 @@ export const content: AirlineContent = {
           <a href="/check-flight" className={LINK}>
             flight check
           </a>
-          . Once we see the aircraft on your flight, usually a day or two out, you get a yes or no
-          for that plane.
+          . Once we see the aircraft on your flight, usually a day or two out, the answer is for
+          that plane: yes for a regional E175, and likely yes for a mainline plane on our Starlink
+          list. That plane is only planned while the flight is 12 hours or more away, because Alaska
+          often swaps it. Alaska doesn't say which of its other planes have it, so for those you get
+          its count for the type.
         </p>
       ),
     },
@@ -313,7 +387,7 @@ export const content: AirlineContent = {
             flight check
           </a>{" "}
           here. See{" "}
-          <a href={airlineHomeUrl("HA")} className={LINK}>
+          <a href="/fleet" className={LINK}>
             Hawaiian's aircraft
           </a>
           .
@@ -355,7 +429,7 @@ export const content: AirlineContent = {
                     SkyWest, have Starlink.
                   </>
                 )}{" "}
-                They were the first to get it.
+                They were Alaska's first to get it.
               </p>
             );
           },
@@ -367,14 +441,16 @@ export const content: AirlineContent = {
       items: [
         {
           q: "Why can this count differ from Alaska's own percentage?",
-          a: () => (
+          a: (s) => (
             <p>
               Alaska counts by aircraft type and names no aircraft; we count the tails we can name.
               So Alaska's figure runs ahead of ours whenever it connects an aircraft that we haven't
               named yet. Both count the same fleets, Hawaiian's A321neos and A330s included, and
-              both count those by aircraft type. Alaska's list leaves out the 737-700s, which stay
-              on our fleet list as not having Starlink. Our list can also differ from Alaska's by an
-              aircraft or two in a type, and we round shares down. The{" "}
+              both count those by aircraft type.{" "}
+              {s.chartTypes?.types.every((t) => t.family !== "B737-700") &&
+                "Alaska's list leaves out the 737-700s, which stay on our fleet list as not having Starlink. "}
+              Our list can also differ from Alaska's by an aircraft or two in a type, and we round
+              shares down. The{" "}
               <a href="/fleet" className={LINK}>
                 fleet page
               </a>{" "}

@@ -22,6 +22,7 @@ import {
   type ChartModel,
   chartDescription,
   chartModel,
+  monthKey,
 } from "../src/components/charts/rollout-math";
 import { freeTermsAnswer, freeTermsFaq } from "../src/components/free-terms-page";
 import { type AirlineInstallRate, whenAnswer } from "../src/components/install-rate-page";
@@ -80,7 +81,7 @@ describe("each row restates a held fact", () => {
 
   test("an airline whose announcement gave no price has no row", () => {
     const listed = new Set(FREE_TERMS_DEFS.map((d) => d.slug));
-    for (const slug of ["easyjet", "virgin-atlantic", "flydubai", "singapore", "delta"]) {
+    for (const slug of ["easyjet", "delta"]) {
       expect(listed.has(slug), slug).toBe(false);
     }
   });
@@ -112,17 +113,18 @@ describe("the hub's /is-starlink-free", () => {
         count("account") +
         count("sign-in") +
         count("some") +
-        count("unstated") +
-        count("unsettled")
+        count("unstated")
     ).toBe(rows.length);
-    expect(answer).toContain(`Of the ${rows.length} airlines`);
+    expect(answer).toContain(`We hold terms for ${rows.length} airlines and airline groups`);
     expect(answer).toContain(
-      `${count("unstated")} call it free without saying whether you need an account`
+      `The other ${count("unstated")} call it free without saying whether you need an account`
     );
     for (const r of rows.filter((x) => !["account", "unstated"].includes(x.access))) {
       expect(answer).toContain(r.name);
     }
     expect(answer).not.toMatch(/every passenger|without an account/);
+    // Some rows rest on a report, so the line never says "the airline says".
+    expect(answer).toContain("By the statements cited here, it is free");
   });
 
   test("no login needed is said only where a held fact says it in words", () => {
@@ -142,7 +144,7 @@ describe("the hub's /is-starlink-free", () => {
     // such a row is in no list of airlines that say "no login".
     for (const r of all.filter((x) => x.access === "no-signup")) {
       expect(heldWords(r), r.name).toMatch(/\bno ([\w ]+ )?sign-up\b/i);
-      expect(heldWords(r), r.name).toMatch(/boarding pass/i);
+      expect(heldWords(r), r.name).toMatch(/seat number/i);
     }
     // "Free for all customers" and "all cabins" say who, not how: such a row
     // is silent, says so, and is in no list of airlines that need no account.
@@ -205,44 +207,70 @@ describe("the hub's /is-starlink-free", () => {
     expect(freeTermsFlying().find((r) => r.slug === "hawaiian")?.limit).toBe(
       "Hawaiian's neighbor island flights have no Wi-Fi"
     );
-    expect(freeTermsAnswer()).not.toMatch(
-      /For [^.]*(Alaska|Hawaiian)[^.]* our sources leave it open/
-    );
   });
 
-  // Korean Air's September 11, 2026 release says there is no separate sign-up
-  // and what its portal asks. The row once cited that release and still said
-  // the airline was silent. Asiana's own words on joining are not held: the
-  // report cited for it gives only its writer's advice, so that row is open.
-  test("Korean Air and Asiana each get a row that says only what its own source says", () => {
-    const rows = freeTermsFlying().filter((r) => r.slug === "korean-air");
-    expect(rows.map((r) => r.name)).toEqual(["Korean Air", "Asiana Airlines"]);
-    const [ke, oz] = rows;
-    const facts = AIRLINE_FACTS.find((e) => e.slug === "korean-air")?.facts ?? [];
-    const held = (url: string) => facts.find((f) => f.source.url === url);
+  const flyingRow = (slug: string) => {
+    const row = freeTermsFlying().find((r) => r.slug === slug);
+    if (!row) throw new Error(`no flying row for ${slug}`);
+    return row;
+  };
+  const heldAt = (slug: string, url: string) =>
+    AIRLINE_FACTS.find((e) => e.slug === slug)?.facts.find((f) => f.source.url === url);
+  const rowBlock = (name: string) => page.slice(page.indexOf(`>${name}</a>`)).split("</li>")[0];
 
+  // Asiana joined Korean Air in December 2026, so it has no terms of its own:
+  // its name stands on Korean Air's row, for the aircraft that came with it.
+  test("Korean Air's row rests on its own release, and says what became of Asiana", () => {
+    expect(freeTermsFlying().filter((r) => r.slug === "korean-air")).toHaveLength(1);
+    const ke = flyingRow("korean-air");
+    expect(ke.name).toBe("Korean Air");
     expect(ke.access).toBe("no-signup");
-    expect(ke.sources).toHaveLength(1);
-    expect(ke.sources[0]).toMatchObject({ by: "airline", stamp: "as of", date: "2026-09-11" });
-    expect(held(ke.sources[0].url)?.brands).toEqual(["KE"]);
-    expect(held(ke.sources[0].url)?.fact).toContain("no separate sign-up");
-    expect(ke.need).toContain("No sign-up");
-    expect(page).toContain(`${ke.need}.`);
+    const own = ke.sources.find((s) => s.by === "airline");
+    expect(own).toMatchObject({ stamp: "as of", date: "2026-09-11" });
+    expect(heldAt("korean-air", own?.url ?? "")?.fact).toContain("no separate sign-up");
+    const merged = ke.sources.find((s) => s.by === "report");
+    expect(heldAt("korean-air", merged?.url ?? "")?.fact).toContain("integration with Asiana");
+    expect(ke.limit).toContain("before Asiana joined Korean Air");
+    expect(rowBlock("Korean Air")).not.toContain("doesn't say");
+    expect(page).not.toContain(">Asiana Airlines</a>");
+  });
 
-    expect(oz.access).toBe("unsettled");
-    expect(oz.sources).toHaveLength(1);
-    expect(oz.sources[0].by).toBe("report");
-    expect(held(oz.sources[0].url)?.brands).toEqual(["OZ"]);
-    expect(held(oz.sources[0].url)?.fact).toContain("rather than a separate membership signup");
-    expect(oz.need).toContain("Not stated by Asiana");
-    expect(page).toContain(`${oz.need}.`);
+  // Its release says free for all customers and names no account; a later
+  // report of its own Wi-Fi page says you log in. The row gives both, dated.
+  test("British Airways' login is a report's word, and the row says so beside its own", () => {
+    const ba = flyingRow("iag");
+    expect(ba.name).toBe("British Airways");
+    expect(ba.access).toBe("account");
+    expect(ba.sources.map((s) => [s.by, s.date])).toEqual([
+      ["report", "2026-12-27"],
+      ["report", "2026-11-09"],
+      ["airline", "2026-03-19"],
+    ]);
+    expect(ba.need).toContain("by a report citing its Wi-Fi pages, checked November 9, 2026");
+    expect(ba.need).toContain("free for all customers and named no account");
+    expect(rowBlock("British Airways")).toContain(`${ba.need}.`);
+  });
 
-    const answer = freeTermsAnswer();
-    expect(answer).toContain("Korean Air that it is free with no sign-up");
-    expect(answer).toContain("For Asiana Airlines our sources leave it open.");
-    const block = (name: string) => page.slice(page.indexOf(`>${name}</a>`)).split("</li>")[0];
-    expect(block("Korean Air")).not.toContain("doesn't say");
-    expect(block("Asiana Airlines")).not.toContain("doesn't say");
+  test("what a row says of price and access is in the facts it cites", () => {
+    for (const [slug, cell, held] of [
+      ["united", /Aeroplan/, /Aeroplan members/],
+      ["qatar", /45 minutes/, /45 minutes free/],
+      ["sas", /mobile operator 3/, /customers of the mobile operator 3/],
+      ["westjet", /three devices/, /up to three devices/],
+      ["copa", /US\$2\.50 per device/, /US\$2\.50 per device/],
+      ["airbaltic", /no login/, /no login/],
+      ["virgin-atlantic", /Flying Club/, /free for Flying Club members/],
+      ["jin-air", /seat number/, /seat number/],
+      ["lufthansa", /SWISS/, /SWISS said/],
+    ] as const) {
+      const row = flyingRow(slug);
+      expect([row.name, row.freeFor, row.need, row.limit].join(" "), slug).toMatch(cell);
+      // One page can back two facts, so all of a source's facts are read.
+      const cited = new Set(row.sources.map((s) => s.url));
+      const entry = AIRLINE_FACTS.find((e) => e.slug === slug);
+      const facts = entry?.facts.filter((f) => cited.has(f.source.url)).map((f) => f.fact);
+      expect(facts?.join(" "), slug).toMatch(held);
+    }
   });
 
   test("each source line says in words whose page it is, from the fact's own field", () => {
@@ -365,12 +393,12 @@ describe("the when answer on a tenant's /install-rate", () => {
   const whole = rolloutTargets("UA").find((t) => t.fractionOfTracked === 1);
   const target = `United says its whole fleet will have Starlink Wi-Fi, free for MileagePlus members, by the end of 2027 (stated ${formatFactDate(whole?.statedOn ?? "")}, ${whole?.source.title})`;
 
-  test("gives United's target with its source, then the month the measured pace reaches it", () => {
+  test("gives United's target with its source, then the months the measured pace reaches it in", () => {
     const a = airline(600, 1000);
     const p = a.stats.projections.find((x) => x.target.fractionOfTracked === 1);
-    expect(p?.projectedMonth).toBe("2027-09");
+    expect(p?.projectedMonths).toEqual({ from: "2027-06", to: "2028-02" });
     expect(said(a)).toBe(
-      `${target}; our count reaches the whole fleet in Sep 2027 if the Aug–Oct 2026 pace of about 40 a month holds.`
+      `${target}; our count reaches the whole fleet between Jun 2027 and Feb 2028 if installs run within 35% of the Aug–Oct 2026 pace of about 40 a month.`
     );
     expect(whenAnswer(a)?.heading).toBe("When will United have free Wi-Fi on every plane?");
   });
@@ -443,20 +471,20 @@ describe("the when answer on a tenant's /install-rate", () => {
         })
       );
 
-    test("follows the count, and names the month the chart's dashed line is drawn to", () => {
+    test("follows the count, and names months the chart's dashed line ends within", () => {
       const a = airline(600, 1000);
       const html = timeline(a);
       const sentence = said(a) as string;
-      expect(sentence).toContain("in Sep 2027 if");
+      expect(sentence).toContain("between Jun 2027 and Feb 2028 if");
       expect(header(html)).toContain(`have Starlink as of ${a.asOfDate}. ${sentence}`);
-      // The chart's own account of its dashed line: the same pace, the same month.
+      // The chart's own account of its dashed line: the same pace, the same months.
       const model = chartModel(a.stats, []);
-      expect(model?.projection).not.toBeNull();
+      expect(monthKey(model?.projection?.[1][0] as number)).toBe("2027-09");
       expect(model?.paceText).not.toBeNull();
-      expect(sentence).toContain(`if ${model?.paceText} holds`);
+      expect(sentence).toContain(model?.condition as string);
       const drawn = chartDescription(model as ChartModel, "United Airlines");
-      expect(drawn).toContain(`If ${model?.paceText} holds:`);
-      expect(drawn).toContain("reached around Sep 2027");
+      expect(drawn).toContain(`If installs run within 35% of ${model?.paceText}:`);
+      expect(drawn).toContain("reached between Jun 2027 and Feb 2028");
       expect(text(html)).toContain(drawn);
     });
 

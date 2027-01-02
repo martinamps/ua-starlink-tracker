@@ -44,17 +44,20 @@ describe("the read of a listed plane by tail", () => {
   test("returns the listing's stored type under the key its type declares", () => {
     const row = getStarlinkPlaneByTail(listedPlane(), "N555ZZ");
     expect(row).not.toBeNull();
-    // The listing's own three, and the shop-exit columns a verdict reads (sql/equipped.ts).
+    // The listing's own three, its date and hold, and the shop-exit columns a verdict reads (sql/equipped.ts).
     expect(Object.keys(row ?? {}).sort()).toEqual([
       "Aircraft",
       "OperatedBy",
       "fleet",
+      "held",
+      "listed_since",
       "shop_exit",
       "shop_exit_at",
       "shop_exit_fit_line",
       "shop_exit_flight",
       "shop_exit_station",
       "shop_exit_to",
+      "verified",
     ]);
     expect(row?.shop_exit).toBe(0);
     expect(row?.Aircraft).toBe(SHEET_TYPE);

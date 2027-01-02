@@ -152,7 +152,7 @@ describe("cite line and CSV distribution", () => {
     expect(res.headers.get("Content-Type")).toContain("text/csv");
     expect(res.headers.get("Cache-Control")).toContain("max-age=3600");
     const lines = (await res.text()).trimEnd().split("\r\n");
-    expect(lines[0]).toBe("TailNumber,Aircraft,fleet,OperatedBy,DateFound");
+    expect(lines[0]).toBe("TailNumber,Aircraft,fleet,OperatedBy,DateFound,Status");
     for (const line of lines.slice(1)) expect(line.length).toBeGreaterThan(0);
 
     expect((await get(STARLINK_TAILS_CSV_PATH, HUB)).status).toBe(404);

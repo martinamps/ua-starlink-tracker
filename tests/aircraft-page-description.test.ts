@@ -3,8 +3,8 @@
  * the page itself prints it. A search snippet is read before the click, so it
  * may never name a fresher day than the page it leads to:
  *
- * - a count we checked tail by tail carries the page's held "As of" day
- *   (tests/aircraft-page-clock.test.ts holds that day);
+ * - a count we made ourselves carries the page's "As of" day, the day the
+ *   count is from (tests/count-date.test.ts);
  * - a count the airline published carries the airline's own date, which the
  *   page prints beside it ("updated Dec 1, 2026");
  * - a page that prints no day promises none.
@@ -109,17 +109,25 @@ function logRow(
 }
 
 /** Five United E175s, two with Starlink (none when `listed` is false);
- * united.com last answered at `goodAt`. */
-function united(goodAt: number | null, listed = true): Database {
+ * united.com last answered at `goodAt`, and the sheet was last read then and
+ * named the two that day, or on `listedOn` where no check has answered. */
+function united(goodAt: number | null, listed = true, listedOn = "2026-01-01"): Database {
   const db = makeSyntheticDb();
   for (const tail of ["N101SY", "N102SY"]) {
     addFleet(db, tail, "confirmed", { aircraftType: "ERJ-175", verifiedWifi: "Starlink" });
     if (listed) addPlane(db, tail, "Starlink", { aircraft: "ERJ-175" });
   }
+  db.query("UPDATE starlink_planes SET DateFound = ?").run(
+    goodAt === null ? listedOn : new Date(goodAt * 1000).toISOString().slice(0, 10)
+  );
   addFleet(db, "N103SY", "negative", { aircraftType: "ERJ-175", verifiedWifi: "Viasat" });
   addFleet(db, "N104SY", "negative", { aircraftType: "E175SC", verifiedWifi: "Viasat" });
   addFleet(db, "N105SY", "negative", { aircraftType: "E175SC", verifiedWifi: "None" });
-  if (goodAt !== null) logRow(db, "UA", "N101SY", goodAt);
+  if (goodAt !== null) {
+    logRow(db, "UA", "N101SY", goodAt);
+    recordSourceSuccess(db, "united_site", "UA", goodAt * 1000);
+    setMeta(db, "lastUpdated", new Date(goodAt * 1000).toISOString(), "UA");
+  }
   return db;
 }
 
@@ -177,7 +185,7 @@ describe("every type page on the data snapshot", () => {
   );
 });
 
-describe("a count we checked carries the page's held day", () => {
+describe("a count we made carries the page's own day", () => {
   test("a failed check moves neither the page's day nor the description's", async () => {
     const answered = Date.UTC(2026, 10, 1, 12) / 1000;
     const db = united(answered);
@@ -190,7 +198,7 @@ describe("a count we checked carries the page's held day", () => {
     db.close();
   });
 
-  test("a quiet source holds both at its last good read", async () => {
+  test("with one source quiet, both take the day of the last read of the other", async () => {
     const nowMs = NOW * 1000;
     const quietFrom = nowMs - 2 * DAY * 1000;
     const db = united(NOW - 3600);
@@ -201,14 +209,14 @@ describe("a count we checked carries the page's held day", () => {
     recordSourceSuccess(db, "fleet_roster", "UA", nowMs);
     await checkSourceHealth(db, { now: nowMs, notify: async () => true });
     const page = await draw(createApp(db), UNITED, "e175");
-    expect(page.day).toBe(shortDate(quietFrom / 1000));
-    expect(page.day).not.toBe(shortDate(NOW - 3600));
+    expect(page.day).toBe(shortDate(NOW - 3600));
+    expect(page.day).not.toBe(shortDate(quietFrom / 1000));
     expect(page.opening).toBe(page.day);
     db.close();
   });
 
   test("with no answered check, both take the stored last-updated day", async () => {
-    const db = united(null);
+    const db = united(null, true, "2026-10-20");
     setMeta(db, "lastUpdated", "2026-10-20T08:00:00.000Z", "UA");
     const page = await draw(createApp(db), UNITED, "e175");
     expect(page.day).toBe(shortDate("2026-10-20"));
@@ -248,6 +256,7 @@ describe("a count the airline published carries the airline's date", () => {
       addPlane(db, tail, "Starlink", { airline: "AS", aircraft: "Embraer E175LR" });
     }
     logRow(db, "AS", "N600QX", checkedAt);
+    setMeta(db, "lastUpdated", new Date(checkedAt * 1000).toISOString(), "AS");
     const page = await draw(createApp(db), ALASKA, "e175");
     expect(page.status).toBe(200);
     expect(page.day).toBe(shortDate(checkedAt));
@@ -290,6 +299,7 @@ describe("a long answer", () => {
       addFleet(db, tail, "negative", { aircraftType: "ERJ-175", verifiedWifi: "Viasat" });
     }
     logRow(db, "UA", "N101SY", NOW - 3600, { provider: "Viasat" });
+    setMeta(db, "lastUpdated", new Date((NOW - 3600) * 1000).toISOString(), "UA");
     return db;
   };
 
@@ -440,7 +450,7 @@ describe("a long answer", () => {
     );
     expect(page.structured.length).toBeGreaterThan(DESCRIPTION_MAX);
     expect(page.social).toBe(
-      `Not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One was being installed as of ${updated} per the progress sheet.`
+      `Not yet: 0 of 61. None of the 61 United 757s has Starlink yet (each checked on united.com). One was being installed as of ${updated} per the progress sheet.`
     );
     expect(page.social.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     db.close();
@@ -534,8 +544,13 @@ describe("a count the airline published, with none we can name", () => {
     expect(page.airlineDay).toBe(formatFactDate(figure.asOf));
     expect(page.opening).toBe(page.airlineDay);
     const long = (page.structured as string).replace(/ See every tail and where they fly\.$/, "");
-    expect(long).toMatch(/ connected\. We can name none of them\.$/);
-    expect(page.description).toBe(`As of ${page.opening}, ${long}`);
+    expect(long).toContain(`${figure.count} of ${figure.total} Boeing 737 MAX 9s connected.`);
+    // How many we list, beside the airline's own total, is what a description
+    // has no room for.
+    const whole = long.replace(` We list ${total} Boeing 737 MAX 9s.`, "");
+    expect(whole).not.toBe(long);
+    expect(whole).toEndWith(" We can name none of them.");
+    expect(page.description).toBe(`As of ${page.opening}, ${whole}`);
     expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     db.close();
   });

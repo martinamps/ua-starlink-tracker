@@ -36,6 +36,8 @@ export function familyLabel(family: string, typeLinks?: Map<string, FleetTypeLin
  */
 export interface AirlineTypeCount {
   count: number;
+  /** What the page says it is out of: the airline's own count of the type. */
+  total: number;
   /** The airline, as the page attributes the figure: "Alaska". */
   owner: string;
   /** The figure's own date, YYYY-MM-DD. */
@@ -49,9 +51,11 @@ export interface AirlineTypeCount {
 export function typeRowFigure(
   fam: Pick<FleetFamily, "family" | "starlink" | "total">,
   airlineCounts?: ReadonlyMap<string, AirlineTypeCount>
-): { n: number; per: AirlineTypeCount | null } {
+): { n: number; total: number; per: AirlineTypeCount | null } {
   const own = airlineCounts?.get(fam.family) ?? null;
-  return own ? { n: Math.min(own.count, fam.total), per: own } : { n: fam.starlink, per: null };
+  return own
+    ? { n: Math.min(own.count, own.total), total: own.total, per: own }
+    : { n: fam.starlink, total: fam.total, per: null };
 }
 
 /** "Alaska's own count, Dec 1, 2026": what a row's figure is, where it is the airline's. */
@@ -191,9 +195,10 @@ const BODY_GROUPS: Array<{ key: BodyClass; label: string }> = [
 
 /** "The 737 MAX 9 row gives Alaska's own count (Dec 1, 2026), as its page
  * does": said once under the rows whose figure is the airline's, since the
- * squares further down light only the tails named here. */
+ * squares further down light only the tails named here. The pages are left out
+ * of it where one of the types has none. */
 export function airlineRowsNote(
-  rows: Array<{ label: string; per: AirlineTypeCount }>
+  rows: Array<{ label: string; per: AirlineTypeCount; noPage?: boolean }>
 ): string | null {
   if (rows.length === 0) return null;
   const names = rows.map((r) => r.label);
@@ -204,7 +209,10 @@ export function airlineRowsNote(
   const owners = [...new Set(rows.map((r) => r.per.owner))];
   const days = [...new Set(rows.map((r) => formatFactDate(r.per.asOf)))];
   const one = rows.length === 1;
-  return `The ${list} ${one ? "row gives" : "rows give"} ${owners.join(" and ")}'s own ${one ? "count" : "counts"} (${days.join(", ")}), as ${one ? "its type page does" : "their type pages do"}. ${owners.join(" and ")} ${owners.length === 1 ? "doesn't" : "don't"} say which aircraft, so the squares further down light only those we name by tail.`;
+  const pages = rows.some((r) => r.noPage)
+    ? ""
+    : `, as ${one ? "its type page does" : "their type pages do"}`;
+  return `The ${list} ${one ? "row gives" : "rows give"} ${owners.join(" and ")}'s own ${one ? "count" : "counts"} (${days.join(", ")})${pages}. ${owners.join(" and ")} ${owners.length === 1 ? "doesn't" : "don't"} say which aircraft, so the squares further down light only those we name by tail.`;
 }
 
 export function TypeBarsSection({
@@ -217,17 +225,19 @@ export function TypeBarsSection({
   typeLinks: Map<string, FleetTypeLink>;
   /** The squares' words on this host, so a row and its squares agree. */
   labels?: Record<WifiProvider, string>;
-  /** Types whose page leads with the airline's own figure. */
+  /** Types whose page, where they have one, leads with the airline's own figure. */
   airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
 }) {
   const known = families.filter((f) => f.family !== "unknown");
   const unlisted = families.find((f) => f.family === "unknown");
-  const shown = (f: FleetFamily) => typeRowFigure(f, airlineCounts).n;
+  const shown = (f: FleetFamily) => typeRowFigure(f, airlineCounts);
   const byShare = (a: FleetFamily, b: FleetFamily) =>
-    shown(b) / b.total - shown(a) / a.total || b.total - a.total;
+    shown(b).n / shown(b).total - shown(a).n / shown(a).total || b.total - a.total;
   const perRows = known.flatMap((f) => {
-    const { per } = typeRowFigure(f, airlineCounts);
-    return per && !f.outsideProgramme ? [{ label: familyLabel(f.family, typeLinks), per }] : [];
+    const { per } = shown(f);
+    return per && !f.outsideProgramme
+      ? [{ label: familyLabel(f.family, typeLinks), per, noPage: !typeLinks.has(f.family) }]
+      : [];
   });
   const note = airlineRowsNote(perRows);
   const unknownLabel = labels.unknown.toLowerCase();
@@ -269,8 +279,8 @@ export function TypeBarsSection({
       <div className="grid grid-cols-1 gap-x-8 gap-y-6 lg:grid-cols-3">
         {groups.map((g) => {
           const live = g.families.filter((f) => !f.outsideProgramme);
-          const total = live.reduce((s, f) => s + f.total, 0);
-          const starlink = live.reduce((s, f) => s + shown(f), 0);
+          const total = live.reduce((s, f) => s + shown(f).total, 0);
+          const starlink = live.reduce((s, f) => s + shown(f).n, 0);
           return (
             <div key={g.key}>
               <h3
@@ -286,14 +296,14 @@ export function TypeBarsSection({
               <ul className="mt-1">
                 {g.families.map((f) => {
                   const link = typeLinks.get(f.family);
-                  const { n, per } = typeRowFigure(f, airlineCounts);
+                  const { n, total, per } = shown(f);
                   return (
                     <ShareBarRow
                       key={f.family}
                       label={familyLabel(f.family, typeLinks)}
                       href={link ? `/fleet/${link.slug}` : undefined}
                       n={n}
-                      total={f.total}
+                      total={total}
                       counts={providerCounts(f.tails)}
                       unsettled={unsettledCount(f.tails)}
                       labels={labels}
@@ -352,6 +362,7 @@ export function TypeShareList({
   notYetLabel = "Not yet",
   linkNotYet = false,
   airlineCounts,
+  chart,
 }: {
   families: FleetFamily[];
   typeLinks: Map<string, FleetTypeLink>;
@@ -360,18 +371,60 @@ export function TypeShareList({
   notYetLabel?: string;
   /** Link each of those types to its page, where it has one. */
   linkNotYet?: boolean;
-  /** /fleet's rows that give the airline's own count, as their type pages do. */
+  /** /fleet's rows that give the airline's own count. */
   airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
+  /** The airline's own chart: connected aircraft per type it has a line for.
+   * A type with a line at 0 is then "none yet" by its count, and one without
+   * a line is said to be left out; `notYetLabel` keeps the rest. */
+  chart?: { owner: string; connected: ReadonlyMap<string, number> } | null;
 }) {
   const shown = families.filter((f) => f.family !== "unknown" && !f.outsideProgramme);
-  const n = (f: FleetFamily) => typeRowFigure(f, airlineCounts).n;
+  const fig = (f: FleetFamily) => typeRowFigure(f, airlineCounts);
   const lit = shown
-    .filter((f) => n(f) > 0)
-    .sort((a, b) => n(b) / b.total - n(a) / a.total || b.total - a.total);
+    .filter((f) => fig(f).n > 0)
+    .sort((a, b) => fig(b).n / fig(b).total - fig(a).n / fig(a).total || b.total - a.total);
   if (lit.length === 0) return null;
-  const notYet = shown
-    .filter((f) => n(f) === 0)
-    .map((f) => ({ label: familyLabel(f.family, typeLinks), link: typeLinks.get(f.family) }));
+  const notYet = shown.filter((f) => fig(f).n === 0);
+  const charted = (f: FleetFamily) => chart?.connected.get(f.family);
+  const label = (f: FleetFamily) => familyLabel(f.family, typeLinks);
+  const names = (fs: FleetFamily[]) =>
+    linkNotYet
+      ? fs.map((f, i) => {
+          const link = typeLinks.get(f.family);
+          return (
+            <Fragment key={f.family}>
+              {i > 0 && ", "}
+              {link ? (
+                <a href={`/fleet/${link.slug}`} className={`${LINK} whitespace-nowrap`}>
+                  {label(f)}
+                </a>
+              ) : (
+                <span className="whitespace-nowrap">{label(f)}</span>
+              )}
+            </Fragment>
+          );
+        })
+      : fs.map(label).join(", ");
+  const none = notYet.filter((f) => charted(f) === 0);
+  const leftOut = chart ? notYet.filter((f) => charted(f) === undefined) : [];
+  const unnamed = notYet.filter((f) => !none.includes(f) && !leftOut.includes(f));
+  const lines = [
+    none.length > 0 && (
+      <>
+        None yet, by {chart?.owner}'s count: {names(none)}
+      </>
+    ),
+    unnamed.length > 0 && (
+      <>
+        {notYetLabel}: {names(unnamed)}
+      </>
+    ),
+    leftOut.length > 0 && (
+      <>
+        {chart?.owner}'s count leaves out the {names(leftOut)}
+      </>
+    ),
+  ].filter(Boolean);
   return (
     <div id="home-type-shares" className="mt-6 border-t border-subtle pt-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -385,36 +438,29 @@ export function TypeShareList({
       <ul className="grid gap-x-8 sm:grid-cols-2">
         {lit.map((f) => {
           const link = typeLinks.get(f.family);
-          const fig = typeRowFigure(f, airlineCounts);
+          const { n, total, per } = fig(f);
           return (
             <ShareBarRow
               key={f.family}
               label={familyLabel(f.family, typeLinks)}
               href={link ? `/fleet/${link.slug}` : undefined}
-              n={fig.n}
-              total={f.total}
-              per={fig.per}
+              n={n}
+              total={total}
+              per={per}
             />
           );
         })}
       </ul>{" "}
       {notYet.length > 0 && (
         <p className="mt-2 text-sm text-muted text-pretty">
-          {notYetLabel}:{" "}
-          {linkNotYet
-            ? notYet.map((t, i) => (
-                <Fragment key={t.label}>
-                  {i > 0 && ", "}
-                  {t.link ? (
-                    <a href={`/fleet/${t.link.slug}`} className={LINK}>
-                      {t.label}
-                    </a>
-                  ) : (
-                    t.label
-                  )}
-                </Fragment>
-              ))
-            : notYet.map((t) => t.label).join(", ")}
+          {lines.map((line, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a fixed order, never reordered
+            <Fragment key={i}>
+              {i > 0 && ". "}
+              {line}
+            </Fragment>
+          ))}
+          {lines.length > 1 && "."}
         </p>
       )}
     </div>

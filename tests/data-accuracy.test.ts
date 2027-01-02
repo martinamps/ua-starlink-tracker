@@ -4,7 +4,7 @@
  */
 
 import { type Database, Database as SqliteDatabase } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -445,6 +445,74 @@ describe("an established Starlink tail is not settled negative by a noisy feed",
     for (const d of [60, 55, 50]) check(db, "N34131", NOW - d * 86400, "Starlink");
     for (const d of [20, 15, 10, 5]) check(db, "N34131", NOW - d * 86400, "Panasonic");
     expect(consensus(db, "N34131")).toMatchObject({ verdict: "Starlink", rule: "disputed_hold" });
+    db.close();
+  });
+
+  /** Settle the tail as it stands `days` from now: its own verdict and the hourly sweep's. */
+  const settledIn = (db: Database, tail: string, days: number) => {
+    const now = NOW + days * 86400;
+    setSystemTime(new Date(now * 1000));
+    try {
+      reconcileConsensus(db, now);
+      return { days, ...consensus(db, tail), status: statusOf(db, tail) };
+    } finally {
+      setSystemTime();
+    }
+  };
+
+  test("days without a check don't make a disputed run a sustained one", () => {
+    const db = makeSyntheticDb();
+    addFleet(db, "N15711", "confirmed", { verifiedWifi: "Starlink" });
+    for (const d of [30, 27, 25]) check(db, "N15711", NOW - d * 86400, "Starlink");
+    for (let d = 20; d >= 1; d--) check(db, "N15711", NOW - d * 86400, "Viasat");
+    const held = { verdict: "Starlink", rule: "disputed_hold", status: "confirmed" };
+    for (const days of [0, 6, 15, 28]) {
+      expect(settledIn(db, "N15711", days)).toMatchObject({ days, ...held });
+    }
+    // Past the window nothing is left to settle by, and the roster keeps its word.
+    expect(settledIn(db, "N15711", 60)).toMatchObject({ verdict: null, status: "confirmed" });
+
+    // A check a month after the last Starlink read is what ends the hold.
+    check(db, "N15711", NOW + 6 * 86400, "Viasat");
+    expect(settledIn(db, "N15711", 6)).toMatchObject({
+      verdict: "Viasat",
+      rule: "sustained_other",
+    });
+    db.close();
+  });
+
+  test("a Starlink read that ages out of the window doesn't leave a verdict of another provider", () => {
+    const db = makeSyntheticDb();
+    addPlane(db, "N15712", null);
+    addFleet(db, "N15712", "unknown");
+    check(db, "N15712", NOW - 28 * 86400, "Starlink");
+    check(db, "N15712", NOW - 27 * 86400, "Starlink");
+    for (const d of [10, 9, 8, 7]) check(db, "N15712", NOW - d * 86400, "Viasat");
+    for (const days of [0, 4, 12, 40]) {
+      expect(settledIn(db, "N15712", days)).toMatchObject({
+        days,
+        verdict: null,
+        status: "unknown",
+      });
+    }
+    // Read again once the two are a month old, it settles on what that check saw.
+    check(db, "N15712", NOW + 5 * 86400, "Viasat");
+    expect(settledIn(db, "N15712", 5)).toMatchObject({ verdict: "Viasat", status: "negative" });
+    db.close();
+  });
+
+  test("one that was outvoted while it counted leaves the verdict as it was", () => {
+    const db = makeSyntheticDb();
+    addFleet(db, "N15713", "negative", { verifiedWifi: "Viasat" });
+    check(db, "N15713", NOW - 28 * 86400, "Starlink");
+    for (let d = 20; d >= 1; d--) check(db, "N15713", NOW - d * 86400, "Viasat");
+    for (const days of [0, 4, 12]) {
+      expect(settledIn(db, "N15713", days)).toMatchObject({
+        days,
+        verdict: "Viasat",
+        status: "negative",
+      });
+    }
     db.close();
   });
 

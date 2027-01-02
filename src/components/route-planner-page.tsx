@@ -4,7 +4,13 @@ import { aircraftTiming } from "../api/check-flight-core";
 import type { RouteFlightBoard } from "../api/route-flights";
 import { clientScriptSrc } from "../client/bundle";
 import { renderRouteFlights } from "../client/route-flights";
-import { type PlanBody, renderResults } from "../client/route-planner";
+import {
+  type PlanBody,
+  dateNoteHtml,
+  renderResults,
+  scheduleNote,
+  stopLine,
+} from "../client/route-planner";
 import { routePlannerPath } from "../utils/airport-renames";
 import { AirportField, busyAirports } from "./airport-field";
 import { ClientScriptTag } from "./layout";
@@ -15,8 +21,10 @@ import { Chip, Eyebrow, PageHeader, PageShell, Panel, SectionTitle, buttonClass 
 export interface PlannerSearch {
   origin: { value: string; name: string | null };
   destination: { value: string; name: string | null };
-  /** YYYY-MM-DD, or "" for an undated search. */
+  /** What the date box holds: YYYY-MM-DD, or "" for an undated search. */
   date: string;
+  /** Why the answer leaves that date out (unusedDateNote), said above it. */
+  dateNote?: string | null;
   /** The pair's nonstops; null when an airport is unknown or not placed. */
   board: RouteFlightBoard | null;
   /** /api/plan-route's body for the search; null when one box is empty. */
@@ -46,21 +54,29 @@ interface RoutePlannerPageProps {
  * assistant read what a browser shows. History cards stay out of the page, as
  * on the route page: the first one opened is fetched.
  */
-function drawnAnswer(search: PlannerSearch | undefined): { board: string; results: string } {
-  if (!search?.plan) return { board: "", results: "" };
-  const { board: b, date } = search;
+function drawnAnswer(search: PlannerSearch | undefined): {
+  note: string;
+  board: string;
+  results: string;
+} {
+  if (!search?.plan) return { note: "", board: "", results: "" };
+  const { board: b } = search;
   const historySrc = b
     ? `/api/route-flights?${new URLSearchParams({
         origin: b.origin,
         destination: b.destination,
-        ...(date ? { date } : {}),
+        ...(b.date ? { date: b.date } : {}),
         history: "1",
       })}`
     : undefined;
-  const board = b ? renderRouteFlights(b, "", historySrc) : "";
+  const board = b ? renderRouteFlights(b, stopLine(search.plan, b), historySrc) : "";
   const out = { innerHTML: "" };
   renderResults(out, search.plan, board !== "");
-  return { board, results: out.innerHTML };
+  const note =
+    search.dateNote ??
+    search.plan.moved_note ??
+    scheduleNote(search.plan.itineraries ?? [], b, search.date);
+  return { note: dateNoteHtml(note), board, results: out.innerHTML };
 }
 
 export default function RoutePlannerPage({
@@ -79,7 +95,12 @@ export default function RoutePlannerPage({
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
         title="Find the flights most likely to have Starlink"
-        dek={<>Search {airlineName} nonstops and connections between any two airports.</>}
+        dek={
+          <>
+            Search {airlineName} nonstops{cfg.flightHistoryModel ? " and connections" : ""} between
+            any two airports.
+          </>
+        }
       />
 
       <div className="relative max-w-3xl mx-auto w-full mb-8">
@@ -150,7 +171,9 @@ export default function RoutePlannerPage({
             </button>
           </form>{" "}
           <p className="text-xs text-muted mt-3 text-center">
-            Nonstops first, then connections by Starlink odds, stops and trip length.
+            {cfg.flightHistoryModel
+              ? "Nonstops first, then connections by Starlink odds, stops and trip length."
+              : "Nonstops only, best Starlink odds first."}
           </p>
         </Panel>
       </div>
@@ -159,7 +182,7 @@ export default function RoutePlannerPage({
         id="route-flights"
         className="relative max-w-3xl mx-auto w-full scroll-mt-4 empty:hidden"
         // biome-ignore lint/security/noDangerouslySetInnerHtml: renderRouteFlights escapes every value; the planner's bundle draws the same board
-        dangerouslySetInnerHTML={{ __html: answer.board }}
+        dangerouslySetInnerHTML={{ __html: answer.note + answer.board }}
       />
       <div
         id="route-results"
@@ -186,9 +209,12 @@ export default function RoutePlannerPage({
               // one seen beside a sibling under half equipped (oneKindSeen)
               // when only the best-equipped kind is.
               <p>
-                Odds come from the aircraft type, not from each flight's own history. On {shortName}
-                , a flight's number or route tells us the kind of aircraft that flies it, and its
-                odds follow the share of that kind with Starlink.
+                Odds come from the aircraft type
+                {cfg.officialTracker
+                  ? " and, where we have seen enough, the flight's own recent departures"
+                  : ", not from each flight's own history"}
+                . On {shortName}, a flight's number or route tells us the kind of aircraft that
+                flies it, and its odds start from the share of that kind with Starlink.
                 {!cfg.routeTypeRule &&
                   " Where we have seen more than one kind on a route, we show each kind's share, so go by the odds on each flight. Where we have seen only the best-equipped kind, we also give the share of a kind less than half equipped that may fly it too."}
               </p>

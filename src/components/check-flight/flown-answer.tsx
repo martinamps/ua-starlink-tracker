@@ -37,6 +37,14 @@ export function flownVerdict(d: FlownDeparture): FlownVerdict {
   return d.starlink ? "assigned_yes" : "assigned_no";
 }
 
+/** The clause of one departure: a listed plane we never verified takes "probably". */
+function clause(d: FlownDeparture, form: "joined" | "apart"): string {
+  const said = CLAUSE[flownVerdict(d)][form];
+  return d.probably
+    ? said.replace(/^( ?)(had|was assigned) a Starlink/, "$1probably $2 a Starlink")
+    : said;
+}
+
 /** One departure's answer as a clause, after the flight or the leg it is of. */
 const CLAUSE: Record<FlownVerdict, { joined: string; apart: string }> = {
   yes: { joined: " had a Starlink plane", apart: "had a Starlink plane" },
@@ -82,7 +90,7 @@ export function flownHeadline(flown: FlownAnswer, nowSec: number): string {
       : on;
   const verdict = flownVerdict(only);
   if (verdict === "unconfirmed") return `We can't confirm which plane flew ${leg}`;
-  return `${leg}${CLAUSE[verdict].joined}`;
+  return `${leg}${clause(only, "joined")}`;
 }
 
 function legNames(legs: readonly { origin: string; destination: string }[]): string {
@@ -177,16 +185,17 @@ function statusText(d: FlownDeparture, flightDate: string): string {
     return `${counted}, on the community fleet sheet's listing and our flight data showing it leave the installation line. That count was taken back${on ? ` on ${longDate(on)}` : ""}, so we can't say whether this flight had Starlink.`;
   }
   const key = flagKey(d);
+  const unverified = d.probably ? ", not verified" : "";
   const listed = d.listedSince
     ? ` We found this aircraft on a Starlink list on ${longDate(d.listedSince) ?? d.listedSince}${d.listedSince > flightDate ? ", after the flight" : ""}.`
     : "";
-  if (d.starlinkAsOfFlight) return `${STATUS[key]}${listed ? "." : ""}${listed}`;
+  if (d.starlinkAsOfFlight) return `${STATUS[key]}${unverified}${listed ? "." : ""}${listed}`;
   const read = zonedDeparture(d.starlinkReadAt, d.zone).full;
   const when =
     d.departure !== null && d.starlinkReadAt > d.departure
       ? "after this flight's scheduled departure"
       : "more than a day before this flight";
-  return `${STATUS_READ_LATER[key]} when we read it on ${read}, ${when}. We hold no reading of it from the flight's day.${listed}`;
+  return `${STATUS_READ_LATER[key]}${unverified} when we read it on ${read}, ${when}. We hold no reading of it from the flight's day.${listed}`;
 }
 
 // The value takes its own line under the label once the two no longer fit
@@ -268,7 +277,9 @@ function DeparturePanel({
             {d.starlink === true && d.starlinkAsOfFlight && d.confirmed && (
               <>
                 {" "}
-                <Pill tone="success">Starlink plane</Pill>
+                <Pill tone={d.probably ? "info" : "success"}>
+                  {d.probably ? "Probably Starlink" : "Starlink plane"}
+                </Pill>
               </>
             )}
           </Row>
@@ -340,7 +351,7 @@ export function FlownAnswerPanel({ flown, nowSec }: { flown: FlownAnswer; nowSec
           departure={d}
           heading={
             several
-              ? `${d.destination ? routePairLabel(d.origin, d.destination) : `From ${d.origin}`}: ${CLAUSE[flownVerdict(d)].apart}`
+              ? `${d.destination ? routePairLabel(d.origin, d.destination) : `From ${d.origin}`}: ${clause(d, "apart")}`
               : headline
           }
         />

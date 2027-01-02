@@ -50,7 +50,16 @@ const PAGE = `/check-flight/UA457/${DATE}`;
 /** What the stubbed live lookup does: a plane's tail, no departure, or no answer. */
 type Lookup = { tail: string } | "empty" | "outage" | "shed";
 /** What the browser's request to our own API comes back as. */
-type Wire = "api" | "network" | "http503" | "html" | "empty_object" | "null" | "array" | "hang";
+type Wire =
+  | "api"
+  | "odds"
+  | "network"
+  | "http503"
+  | "html"
+  | "empty_object"
+  | "null"
+  | "array"
+  | "hang";
 
 interface World {
   db: Database;
@@ -171,6 +180,9 @@ async function open(w: World, wire: Wire = "api", path = PAGE) {
     switch (wire) {
       case "api":
         return w.app.dispatch(req(url, UA));
+      case "odds":
+        // The log named no plane by then: the API's estimate, marked as made without a lookup.
+        return Response.json({ hasStarlink: null, flights: [], message: FR24_SHED_NOTE });
       case "network":
         throw new TypeError("Failed to fetch");
       case "http503":
@@ -234,16 +246,21 @@ describe("a read-back no stands when the re-check gets no lookup's answer", () =
   });
 
   for (const lookup of ["shed", "outage"] as const) {
-    test(`lookup ${lookup}: the API answers with an estimate, and the page keeps its no`, async () => {
+    test(`lookup ${lookup}: the API answers with the same no, and the page keeps its own`, async () => {
       const w = world(lookup);
-      // The API's own answer here is odds, marked as made without a lookup.
+      // The API reads the last lookup back too, and says when it was.
       const api = await w.app.dispatch(
         req(`/api/check-flight?flight_number=UA457&date=${DATE}`, UA)
       );
       const body = await api.json();
       expect(api.status).toBe(200);
-      expect(body.hasStarlink).toBeNull();
-      expect(body.message).toContain(lookup === "shed" ? FR24_SHED_NOTE : FR24_OUTAGE_NOTE);
+      expect(body.hasStarlink).toBe(false);
+      expect(JSON.stringify(body)).toContain("N1OLD");
+      expect(JSON.stringify(body)).not.toMatch(/chance/i);
+      expect(body.read_back).toEqual({
+        seen_at: expect.any(Number),
+        lookup: lookup === "shed" ? "busy" : "failed",
+      });
 
       const page = await open(w);
       expect(page.redrawn).toBe(false);
@@ -256,7 +273,16 @@ describe("a read-back no stands when the re-check gets no lookup's answer", () =
     });
   }
 
-  const noAnswer: Wire[] = ["network", "http503", "html", "empty_object", "null", "array", "hang"];
+  const noAnswer: Wire[] = [
+    "odds",
+    "network",
+    "http503",
+    "html",
+    "empty_object",
+    "null",
+    "array",
+    "hang",
+  ];
   for (const wire of noAnswer) {
     test(`request ${wire}: the page keeps its no, dated, and stops showing as busy`, async () => {
       const w = world({ tail: "N1STR" });

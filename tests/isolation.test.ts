@@ -311,6 +311,7 @@ describe("hub-only endpoints", () => {
       AS2100: [
         ["airline", "confidence", "flights", "hasStarlink", "reason"],
         ["airline", "confidence", "flights", "hasStarlink", "probability", "reason"],
+        ["airline", "confidence", "flights", "hasStarlink", "last_seen", "probability", "reason"],
         ["airline", "confidence", "flights", "hasStarlink", "reason", "sameDayAlternatives"],
       ],
       UA544: [
@@ -459,9 +460,10 @@ describe("write-path safety — UA scrape cannot wipe HA rows", () => {
     wdb.close();
 
     expect(haAfter).toBe(haBefore);
-    // UA scrape replaced spreadsheet rows with the fakes (+ any discovery rows)
+    // UA scrape added the fakes. The rows it no longer lists went, or stay held
+    // for a person where so many went at once (listing-rule.ts).
     expect(uaAfter).toBeGreaterThan(0);
-    expect(uaAfter).toBeLessThanOrEqual(uaBefore);
+    expect(uaAfter).toBeLessThanOrEqual(uaBefore + fakeRows.length);
     expect(fakePresent).toBe(1);
   });
 

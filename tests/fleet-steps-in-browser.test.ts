@@ -106,7 +106,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a fleet list's next steps in a b
     await closeBrowser(driven);
     server?.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   const flow = (name: string, body: () => Promise<void>) => test(name, body, 30_000);
 

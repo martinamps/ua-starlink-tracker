@@ -144,6 +144,8 @@ export function scheduleReadRow(alias = ""): string {
  * tails, so nothing newer replaces the row, and the board kept showing the
  * Starlink plane (about one future UA slot in nine on prod data). So is one
  * a later lookup returned without its tail (withdrawUnreturnedSightings).
+ * The tail alone joins the two: a look-up of AS810 logs a Hawaiian plane under
+ * AS, and its schedule is stored under HA.
  * Alias the log `uf`; the one param is now. The route board and routeHasData
  * both skip such legs, so a pair they alone held has no board and no page.
  */
@@ -151,12 +153,12 @@ export const SUPERSEDED_FUTURE_LEG = `uf.departure_time > ?
   AND (uf.withdrawn_at IS NOT NULL OR (
     EXISTS (
       SELECT 1 FROM upcoming_flights r
-      WHERE r.tail_number = uf.tail_number AND r.airline = uf.airline
+      WHERE r.tail_number = uf.tail_number
         AND r.last_updated > uf.last_seen AND ${scheduleReadRow("r")}
     )
     AND NOT EXISTS (
       SELECT 1 FROM upcoming_flights m
-      WHERE m.tail_number = uf.tail_number AND m.airline = uf.airline
+      WHERE m.tail_number = uf.tail_number
         AND m.departure_airport = uf.departure_airport AND m.departure_time = uf.departure_time
     )
   ))`;

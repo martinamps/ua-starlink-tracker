@@ -283,7 +283,7 @@ describe("dates not written YYYY-MM-DD", () => {
     expect(tomorrow.text).toStartWith(`Date: read "Tomorrow" as ${next}, tomorrow at EWR`);
 
     // A number with nothing on record reads the day in UTC, and says so.
-    const unseen = await call("UA", "check_flight", { flight_number: "UA9876", date: "today" });
+    const unseen = await call("UA", "check_flight", { flight_number: "UA2876", date: "today" });
     expect(unseen.text).toStartWith(`Date: read "today" as ${utcToday()}, today in UTC.`);
 
     const plan = await call("UA", "plan_starlink_itinerary", {
@@ -415,7 +415,7 @@ describe("the answer tag on the tool counter", () => {
     );
     // A number with no history answers with the fleet's share.
     expect(
-      await answerOf("predict_flight_starlink", { flight_number: "UA9876", date: plusDays(30) })
+      await answerOf("predict_flight_starlink", { flight_number: "UA2876", date: plusDays(30) })
     ).toBe("fleet_guess");
     for (const [name, args] of [
       ["check_flight", { flight_number: "UA100", date: plusDays(1) }],

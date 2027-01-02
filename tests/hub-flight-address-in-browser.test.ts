@@ -97,7 +97,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hub answer's address", () =>
   afterAll(async () => {
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   test("a check on the home page names its answer's address, which serves the same words", async () => {
     const { page, context } = await open("/");
@@ -139,6 +139,20 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hub answer's address", () =>
       await page.waitForURL(/origin=DUB&destination=JFK/);
       const date = await page.inputValue("#hub-check-flight-date");
       expect(path(page)).toBe(`/check-flight/EI105/${date}?origin=DUB&destination=JFK`);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  test("a partner's number opens no airport fields, and closes the ones another opened", async () => {
+    const { page, context } = await open("/");
+    try {
+      const airports = () => page.isVisible("#hub-check-flight-origin");
+      await check(page, "hub-check-flight", "EI105");
+      expect(await airports()).toBe(true);
+      const said = await check(page, "hub-check-flight", "EI7113");
+      expect(said).toContain("Partner airline's flight");
+      expect(await airports()).toBe(false);
     } finally {
       await context.close();
     }

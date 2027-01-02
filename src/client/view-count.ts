@@ -46,8 +46,12 @@ const TAP_PATH = ["", "static", "seen", "tap"];
 
 const TONE_KIND: Record<AnswerTone, AnswerKind> = {
   yes: "yes",
+  probably: "yes",
+  likely_yes: "yes",
   partial: "yes",
   no: "no",
+  // hasStarlink is false: the view stays among the noes it was always counted with.
+  unconfirmed: "no",
   likely: "likely",
   maybe: "likely",
   unlikely: "likely",

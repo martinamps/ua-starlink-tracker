@@ -511,7 +511,7 @@ describe("what a visitor is told, and the take-back", () => {
 
     const page = await get(db, "/fleet/N37514");
     expect(page.status).toBe(200);
-    expect(page.body).toContain("Yes, not yet verified");
+    expect(page.body).toContain("probably has Starlink.");
     expect(page.body).toContain("Counted on two sources");
 
     const installs = getRecentInstalls(db, "UA");
@@ -521,7 +521,7 @@ describe("what a visitor is told, and the take-back", () => {
     );
     const entry =
       (await get(db, "/feed.xml")).body.split("<entry>").find((e) => e.includes("N37514")) ?? "";
-    expect(entry).toContain("listed with Starlink, not yet verified");
+    expect(entry).toContain("probably has Starlink (listed, not yet verified)");
     expect(entry).not.toContain("now has Starlink");
     expect(entry).toContain("Counted on two sources");
     expect((await get(db, "/data/starlink-tails.csv")).body).toContain("N37514");

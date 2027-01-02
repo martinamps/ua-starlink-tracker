@@ -1,4 +1,5 @@
 import type React from "react";
+import { hasAheadShares } from "../airlines/ahead-shares";
 import { type SiteConfig, siteAirline, verifierReadsWifi } from "../airlines/registry";
 import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
 import { article } from "../utils/grammar";
@@ -63,9 +64,9 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           body: (
             <>
               About 2 days before departure, {short} assigns the aircraft, and the answer comes from
-              our record of that aircraft: what {cfg.verifySite} listed when we last checked it, or
-              the community spreadsheet where our checks have not confirmed it. Earlier than that,
-              you get a probability based on the aircraft that recently flew that flight number.
+              our record of that aircraft: what our checks of {cfg.verifySite} read, or the
+              community spreadsheet where they have not confirmed it. Earlier than that, you get a
+              probability based on the aircraft that recently flew that flight number.
             </>
           ),
           text: "About 2 days before departure the answer comes from our record of the assigned aircraft. Earlier, it is a probability based on the aircraft that recently flew that flight number.",
@@ -166,9 +167,9 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
       <Section title="What the answer means">
         {readsWifi ? (
           <p className="text-sm leading-relaxed text-secondary">
-            A <span className="font-semibold text-primary">verified yes</span> means{" "}
-            {"we saw the assigned aircraft's Wi-Fi ourselves"}. A{" "}
-            <span className="font-semibold text-primary">likely yes</span> means that aircraft is in
+            A <span className="font-semibold text-primary">verified yes</span> means our checks of{" "}
+            {cfg.verifySite} read Starlink on the assigned aircraft. A{" "}
+            <span className="font-semibold text-primary">probably</span> means that aircraft is in
             our count, but our checks have not confirmed it yet. A {probability} means we don't know
             the aircraft yet, so it's based on the flight's recent history. Some {short} aircraft
             still have older Wi-Fi while the{" "}
@@ -192,10 +193,18 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
             A <span className="font-semibold text-primary">likely yes</span> means the aircraft on
             that flight is on our list: a source names it with Starlink, or it is of a type where
             every aircraft has it. But {siteShowsAircraftNotWifi(cfg)}, so we can't confirm it
-            there. A {probability} means we don't know the aircraft yet, or don't know whether it
-            has Starlink, so it's based on the types of aircraft that fly that flight number.{" "}
-            {short}'s own tracker lists aircraft still waiting for the update, so having Wi-Fi isn't
-            the same as having Starlink. The{" "}
+            there.{" "}
+            {hasAheadShares(cfg.code) && (
+              <>
+                A Starlink plane <span className="font-semibold text-primary">planned</span> means
+                that such a plane is down for a flight 12 hours or more ahead, when {short} still
+                often swaps it.{" "}
+              </>
+            )}
+            A {probability} means we don't know the aircraft yet, or don't know whether it has
+            Starlink, so it's based on the types of aircraft that fly that flight number. {short}'s
+            own tracker lists aircraft still waiting for the update, so having Wi-Fi isn't the same
+            as having Starlink. The{" "}
             <a href="/methodology" className="text-accent hover:underline">
               methodology
             </a>{" "}
@@ -219,7 +228,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           "@context": "https://schema.org",
           "@type": "HowTo",
           name: `How to check if ${article(cfg.name)} ${cfg.name} flight has Starlink Wi-Fi`,
-          description: `Check any ${cfg.name} flight for free Starlink Wi-Fi by flight number and date: ${readsWifi ? "verified near departure" : "an answer about the aircraft once it is known"}, a labeled probability before that.`,
+          description: `Check any ${cfg.name} flight for free Starlink Wi-Fi by flight number and date: an answer about the aircraft once it is known, a labeled probability before that.`,
           totalTime: "PT1M",
           step: steps.map((s, i) => ({
             "@type": "HowToStep",

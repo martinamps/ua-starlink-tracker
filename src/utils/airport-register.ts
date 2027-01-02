@@ -14,7 +14,10 @@
  *
  * A row is all or nothing: name, zone, point and country together, or the
  * code is unknown (scripts/build-airport-register.ts says what a row must
- * pass). So "placed" still has one meaning across the three tables.
+ * pass). So "placed" still has one meaning across the three tables. A few
+ * rows are written by hand (airport-register-by-hand.ts): airports the build
+ * leaves out or gets wrong. They win over the built ones, and everything said
+ * here of the register holds for them too.
  *
  * Placed by the register is not placed by hand. A page about such an airport
  * prints the register's name and local times for whoever opens it, but stays
@@ -27,7 +30,8 @@
  * may import this file or the three that read it
  * (tests/airport-register.test.ts builds the bundles and looks).
  */
-import { AIRPORT_REGISTER } from "./airport-register-data";
+import { REGISTER_BY_HAND } from "./airport-register-by-hand";
+import { AIRPORT_REGISTER, type RegisterRow } from "./airport-register-data";
 
 export interface RegisterAirport {
   city: string;
@@ -38,15 +42,17 @@ export interface RegisterAirport {
   zone: string;
 }
 
+const ROWS: Record<string, RegisterRow> = { ...AIRPORT_REGISTER, ...REGISTER_BY_HAND };
+
 /** Every code the register holds, in its own order. */
 export function registerCodes(): string[] {
-  return Object.keys(AIRPORT_REGISTER);
+  return Object.keys(ROWS);
 }
 
 /** The register's row for a three-letter code, in either case; undefined when it has none. */
 export function registerAirport(iata: string): RegisterAirport | undefined {
   const code = iata.toUpperCase();
-  if (!/^[A-Z]{3}$/.test(code) || !Object.hasOwn(AIRPORT_REGISTER, code)) return undefined;
-  const [city, airport, lat, lon, country, zone] = AIRPORT_REGISTER[code];
+  if (!/^[A-Z]{3}$/.test(code) || !Object.hasOwn(ROWS, code)) return undefined;
+  const [city, airport, lat, lon, country, zone] = ROWS[code];
   return { city, ...(airport ? { airport } : {}), coords: [lat, lon], country, zone };
 }

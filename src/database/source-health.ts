@@ -16,6 +16,7 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { OLD_READ_HOURS } from "../airlines/ahead-shares";
 import { AIRLINES, enabledAirlines } from "../airlines/registry";
 import { COUNTERS, GAUGES, metrics, normalizeScopeTag } from "../observability/metrics";
 import { DB_COPY_DIR } from "../utils/constants";
@@ -65,6 +66,9 @@ interface SourceDef {
   /** Decides what a page says about a plane or a flight, so a page's "last
    * updated" may not read fresher than this source's last good read. */
   feedsPages?: boolean;
+  /** The airlines whose count of Starlink planes a good read brings up to
+   * date: it can add a plane or take one out (newestCountRead). */
+  counts?: () => string[];
   /** For a job that already stores each good run in a table of its own: read
    * the last one from there (ms) instead of having the job report it. */
   lastSuccessFrom?: (db: Database) => number | null;
@@ -86,6 +90,7 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     label: "Community sheet scrape",
     cadence: "hourly",
     quietAfterHours: HOURLY_QUIET_HOURS,
+    counts: only("UA"),
     feedsPages: true,
     scopes: only("UA"),
   },
@@ -103,6 +108,7 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     label: "united.com Wi-Fi check",
     cadence: "a check every few minutes",
     quietAfterHours: 6,
+    counts: only("UA"),
     feedsPages: true,
     scopes: only("UA"),
   },
@@ -121,6 +127,12 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     scopes: () =>
       enabledAirlines()
         .filter((a) => a.fr24Slug)
+        .map((a) => a.code),
+    // Where the type decides, a plane counts from the roster that lists it.
+    // Elsewhere the roster says nothing of a plane's Wi-Fi.
+    counts: () =>
+      enabledAirlines()
+        .filter((a) => a.typeDeterministicWifi)
         .map((a) => a.code),
   },
   alaska_site: {
@@ -141,6 +153,7 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     quietAfterHours: DAILY_QUIET_HOURS,
     feedsPages: true,
     scopes: () => (AIRLINES.AS?.enabled && AIRLINES.AS.officialTracker?.url ? ["AS"] : []),
+    counts: only("AS"),
   },
   qatar_schedule: {
     label: "Qatar equipment schedule",
@@ -240,7 +253,13 @@ export interface SourceState {
   quietSince: number | null;
   /** The notice for this episode reached Slack, so an all-clear is owed. */
   alarmSent: boolean;
+  /** The latest long quiet spells that ended, oldest first: each one's last
+   * good read before it, and the first after (ms). */
+  quietSpells: { from: number; to: number }[];
 }
+
+/** Enough to cover the week the airport pages look back over. */
+const QUIET_SPELLS_KEPT = 5;
 
 const metaKey = (id: SourceId, scope: string) => `${scope}:source_health.${id}`;
 
@@ -263,6 +282,7 @@ function parseSourceState(value: string): SourceState | null {
       failuresSinceSuccess: parsed.failuresSinceSuccess ?? 0,
       quietSince: parsed.quietSince ?? null,
       alarmSent: parsed.alarmSent ?? false,
+      quietSpells: parsed.quietSpells ?? [],
     };
   } catch {
     return null;
@@ -286,6 +306,7 @@ function updateSourceState(
     failuresSinceSuccess: 0,
     quietSince: null,
     alarmSent: false,
+    quietSpells: [],
   };
   change(state);
   db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(
@@ -293,6 +314,31 @@ function updateSourceState(
     JSON.stringify(state)
   );
   return state;
+}
+
+/**
+ * How many checks in a row have to end without a reading before united.com
+ * counts as refusing us. It is there for a server that was itself away: after
+ * a night off, the hours since the last reading say nothing of the site, and
+ * one failed check on the way back is not a refusal.
+ */
+export const STEADY_REFUSAL_FAILURES = 20;
+
+/**
+ * united.com is refusing us steadily: no check has read a page for the hours
+ * after which the source counts as quiet, and at least
+ * STEADY_REFUSAL_FAILURES have tried. The check budget then allows one a day.
+ *
+ * From 30 Sep to 25 Dec 2026 the site never let three hours pass without a
+ * reading, and at most 7 checks failed in a day. An ordinary fault stays far
+ * short of both. One reading ends it: the count of failures starts again at 0.
+ * Both figures are kept in `meta`, so a restart changes nothing.
+ */
+export function unitedRefusesUs(db: Database, now = Date.now()): boolean {
+  const state = readSourceState(db, "united_site", "UA");
+  if (!state || state.failuresSinceSuccess < STEADY_REFUSAL_FAILURES) return false;
+  const quietMs = SOURCES.united_site.quietAfterHours * 3600 * 1000;
+  return now - (state.lastSuccessAt ?? state.firstSeenAt) > quietMs;
 }
 
 // A job's own work must never fail because its health report did.
@@ -312,6 +358,14 @@ export function recordSourceSuccess(
 ): void {
   guarded(`success report for ${id}`, () => {
     updateSourceState(db, id, scope, now, (s) => {
+      const from = s.lastSuccessAt;
+      const longMs = Math.max(OLD_READ_HOURS, SOURCES[id].quietAfterHours) * HOUR_MS;
+      if (from !== null && now - from >= longMs) {
+        const last = s.quietSpells.at(-1);
+        // A few stray answers inside a quiet spell don't split it.
+        if (last && from - last.to < longMs) last.to = now;
+        else s.quietSpells = [...s.quietSpells, { from, to: now }].slice(-QUIET_SPELLS_KEPT);
+      }
       s.lastSuccessAt = now;
       s.failuresSinceSuccess = 0;
     });
@@ -444,20 +498,64 @@ export function watchedSources(db: Database): Array<{ id: SourceId; scope: strin
   return out;
 }
 
+/** What is stored of a silence, a source's or a list's (scripts/list-notice.ts). */
+export type QuietEpisode = Pick<SourceState, "quietSince" | "alarmSent">;
+
+interface QuietWatch {
+  /** For the log. */
+  name: string;
+  /** As stored before this pass. */
+  episode: QuietEpisode;
+  /** Since when it is quiet now (ms); null while it is not. */
+  quietFrom: number | null;
+  save: (episode: QuietEpisode) => void;
+  /** `mention` is left out for Slack, which gets the usual one. */
+  quietNotice: (quietFrom: number, mention?: string) => string;
+  backNotice: (quietSince: number) => string;
+  notify: (text: string) => Promise<boolean>;
+}
+
 /**
- * One pass over every watched source: emit its gauges, open a quiet episode
- * when it passes its threshold, close it when a success lands. One notice per
- * episode each way. Without SLACK_WEBHOOK_URL nothing is sent; the episode is
- * still tracked and logged once, and a notice goes out if the webhook is set
- * while the source is still quiet.
+ * Open a quiet episode when a silence begins and close it when it ends, with
+ * one notice each way however many passes see it. Without SLACK_WEBHOOK_URL
+ * nothing is sent; the episode is still tracked and logged once, and a notice
+ * goes out if the webhook is set while the silence lasts.
  */
+export async function announceQuiet(watch: QuietWatch): Promise<void> {
+  const { name, episode, quietFrom, save, quietNotice, backNotice, notify } = watch;
+  const webhookSet = Boolean(process.env.SLACK_WEBHOOK_URL);
+  if (quietFrom !== null) {
+    let { quietSince, alarmSent } = episode;
+    if (quietSince === null) {
+      quietSince = quietFrom;
+      alarmSent = false;
+      save({ quietSince, alarmSent });
+      logError(`source-health: ${quietNotice(quietFrom, "")}`);
+    }
+    if (!alarmSent && webhookSet && (await notify(quietNotice(quietFrom)))) {
+      save({ quietSince, alarmSent: true });
+    }
+  } else if (episode.quietSince !== null) {
+    const text = backNotice(episode.quietSince);
+    // An all-clear is owed only for an alarm that went out. If it can't be
+    // delivered, keep the episode open and try again next pass.
+    if (episode.alarmSent && webhookSet && !(await notify(text))) {
+      warn(`source-health: all-clear for ${name} not delivered; will retry`);
+      return;
+    }
+    save({ quietSince: null, alarmSent: false });
+    info(`source-health: ${text}`);
+  }
+}
+
+/** One pass over every watched source: emit its gauges, then open or close its
+ * quiet episode by its own threshold. */
 export async function checkSourceHealth(
   db: Database,
   deps: SourceHealthDeps = {}
 ): Promise<SourceHealthRow[]> {
   const now = deps.now ?? Date.now();
   const notify = deps.notify ?? notifySlack;
-  const webhookSet = Boolean(process.env.SLACK_WEBHOOK_URL);
   const rows: SourceHealthRow[] = [];
 
   for (const { id, scope } of watchedSources(db)) {
@@ -481,37 +579,19 @@ export async function checkSourceHealth(
       metrics.gauge(GAUGES.SOURCE_QUIET, quiet ? 1 : 0, tags);
       rows.push({ id, scope, hoursSinceSuccess: quietMs / HOUR_MS, quiet });
 
-      if (quiet) {
-        if (state.quietSince === null) {
-          state = updateSourceState(db, id, scope, now, (s) => {
-            s.quietSince = since;
-            s.alarmSent = false;
-          });
-          logError(`source-health: ${formatQuietNotice(id, scope, state, now, "")}`);
-        }
-        if (
-          !state.alarmSent &&
-          webhookSet &&
-          (await notify(formatQuietNotice(id, scope, state, now)))
-        ) {
+      const seen = state;
+      await announceQuiet({
+        name: id,
+        episode: state,
+        quietFrom: quiet ? since : null,
+        save: (episode) =>
           updateSourceState(db, id, scope, now, (s) => {
-            s.alarmSent = true;
-          });
-        }
-      } else if (state.quietSince !== null) {
-        const text = formatRecoveredNotice(id, scope, state, state.quietSince);
-        // An all-clear is owed only for an alarm that went out. If it can't
-        // be delivered, keep the episode open and try again next pass.
-        if (state.alarmSent && webhookSet && !(await notify(text))) {
-          warn(`source-health: all-clear for ${id} not delivered; will retry`);
-          continue;
-        }
-        updateSourceState(db, id, scope, now, (s) => {
-          s.quietSince = null;
-          s.alarmSent = false;
-        });
-        info(`source-health: ${text}`);
-      }
+            Object.assign(s, episode);
+          }),
+        quietNotice: (_from, mention) => formatQuietNotice(id, scope, seen, now, mention),
+        backNotice: (quietSince) => formatRecoveredNotice(id, scope, seen, quietSince),
+        notify,
+      });
     } catch (err) {
       logError(`source-health: check failed for ${id}/${scope}`, err);
     }
@@ -526,18 +606,23 @@ const PAGE_SOURCES = (Object.keys(SOURCES) as SourceId[]).filter((id) => SOURCES
  * source behind that airline's pages that is quiet right now. The stamp
  * itself follows one owning pipeline per airline (stampLastUpdated), so
  * without this a dead united.com check sat behind a date that still moved
- * with every sheet scrape. Untouched while nothing is quiet.
+ * with every sheet scrape. Untouched while nothing is quiet. `sources` narrows
+ * it, for a date that rests on fewer of them. The date beside a count is not
+ * this one: the other sources go on adding planes (count-date.ts).
  */
 export function capToQuietSources(
   db: Database,
   airline: string,
-  stampIso: string | null
+  stampIso: string | null,
+  sources: readonly SourceId[] = PAGE_SOURCES
 ): string | null {
   const stampMs = stampIso ? Date.parse(stampIso) : Number.NaN;
   if (!stampIso || !Number.isFinite(stampMs)) return stampIso;
   let quiet: number | null;
   try {
-    quiet = requestMemo(db, `quietSince:${airline}`, () => oldestQuietSince(db, airline));
+    quiet = requestMemo(db, `quietSince:${airline}:${sources.join()}`, () =>
+      oldestQuietSince(db, airline, sources)
+    );
   } catch (err) {
     logError("source-health: last-updated cap failed", err);
     return stampIso;
@@ -545,24 +630,38 @@ export function capToQuietSources(
   return quiet !== null && quiet < stampMs ? new Date(quiet).toISOString() : stampIso;
 }
 
-/** The earliest open quiet episode among the sources behind an airline's pages. */
-function oldestQuietSince(db: Database, airline: string): number | null {
-  const keys = PAGE_SOURCES.flatMap((id) =>
+/** The earliest open quiet episode among `sources` for an airline. */
+function oldestQuietSince(
+  db: Database,
+  airline: string,
+  sources: readonly SourceId[]
+): number | null {
+  const keys = sources.flatMap((id) =>
     SOURCES[id]
       .scopes()
       .filter((scope) => scope === airline || scope === "ALL")
       .map((scope) => metaKey(id, scope))
   );
-  if (keys.length === 0) return null;
+  const since = storedStates(db, keys).flatMap((s) => s.quietSince ?? []);
+  return since.length > 0 ? Math.min(...since) : null;
+}
+
+/** When a source that decides which of an airline's planes count last gave a
+ * good read (ms); null where none has reported. */
+export function newestCountRead(db: Database, airline: string): number | null {
+  const keys = (Object.keys(SOURCES) as SourceId[])
+    .filter((id) => SOURCES[id].counts?.().includes(airline))
+    .map((id) => metaKey(id, airline));
+  const reads = storedStates(db, keys).flatMap((s) => s.lastSuccessAt ?? []);
+  return reads.length > 0 ? Math.max(...reads) : null;
+}
+
+function storedStates(db: Database, keys: readonly string[]): SourceState[] {
+  if (keys.length === 0) return [];
   const rows = db
     .query(`SELECT value FROM meta WHERE key IN (${placeholders(keys)})`)
     .all(...keys) as { value: string }[];
-  let oldest: number | null = null;
-  for (const row of rows) {
-    const quietSince = parseSourceState(row.value)?.quietSince;
-    if (quietSince != null && (oldest === null || quietSince < oldest)) oldest = quietSince;
-  }
-  return oldest;
+  return rows.flatMap((r) => parseSourceState(r.value) ?? []);
 }
 
 export function startSourceHealthJob(db: Database): JobHandle {

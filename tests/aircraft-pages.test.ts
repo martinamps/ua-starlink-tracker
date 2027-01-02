@@ -26,6 +26,7 @@ import {
   aircraftPagesFor,
   aircraftTypeFaq,
   aircraftTypeTitle,
+  answerChipFigure,
   answerFor,
   answerSummary,
   countDay,
@@ -316,14 +317,19 @@ function input(over: Partial<AircraftTypePageData> = {}): AircraftTypePageData {
     routeTotals: { departures: 0, pairs: 0 },
     flightNumbers: [],
     flightNumbersScope: "all",
-    dataClock: CLOCK,
     logClock: CLOCK,
     ...over,
   };
 }
 
-const official = (count: number, asOf = "2026-08-28", all = false): OfficialCount => ({
+const official = (
+  count: number,
+  asOf = "2026-08-28",
+  all = false,
+  total: number | null = all ? count : null
+): OfficialCount => ({
   count,
+  total,
   all,
   asOf,
   sourceLabel: "Alaska Airlines newsroom — Starlink tracker",
@@ -716,10 +722,10 @@ describe("answerFor edge verdicts", () => {
 
     test("an install-sheet clause that cannot fit whole is left off whole", () => {
       const answer =
-        "72 of United's 193 737 MAX 9s have Starlink (37%). 12 more being installed and 10 awaiting verification per the United fleet progress sheet.";
+        "72 of 193 United 737 MAX 9s have Starlink (37%). 112 more being installed and 100 awaiting verification per the United fleet progress sheet.";
       expect(`${opening}${answer}`.length).toBeGreaterThan(MAX);
       expect(datedSnippet(answer, DAY, MAX, "737 MAX 9")).toBe(
-        `${opening}72 of United's 193 737 MAX 9s have Starlink (37%).${TYPE_INVITATION}`
+        `${opening}72 of 193 United 737 MAX 9s have Starlink (37%).${TYPE_INVITATION}`
       );
     });
 
@@ -1135,7 +1141,7 @@ describe("answerFor edge verdicts", () => {
         pipeline: pipeline({ in_mod: 2, sheet_day: "2026-11-25", fetched_at: FETCHED_THAT_DAY }),
       });
       expect(worded(live, UA_787, null).snippet).toBe(
-        "As of Dec 4, 2026, 4 of United's 98 787s have Starlink (4%). 2 more being installed per the United fleet progress sheet (updated Nov 25, 2026)."
+        "As of Dec 4, 2026, 4 of 98 United 787s have Starlink (4%). 2 more being installed per the United fleet progress sheet (updated Nov 25, 2026)."
       );
     });
 
@@ -1152,7 +1158,7 @@ describe("answerFor edge verdicts", () => {
       const { text, snippet } = worded(today, UA_787, null);
       expect(text).toContain("(updated Dec 4, 2026)");
       expect(snippet).toBe(
-        `As of Dec 4, 2026, 4 of United's 98 787s have Starlink (4%). 2 more being installed per the United fleet progress sheet.${TYPE_INVITATION}`
+        `As of Dec 4, 2026, 4 of 98 United 787s have Starlink (4%). 2 more being installed per the United fleet progress sheet.${TYPE_INVITATION}`
       );
       // Unstamped and fetched that day: the same, never "(fetched Dec 4, 2026)".
       const fetched = united("B787", {
@@ -1235,7 +1241,7 @@ describe("answerFor edge verdicts", () => {
       // form has no verb and is one shorter than "One was being installed on
       // Nov 30, 2026." was, so a description that fitted then keeps its news.
       const withWas =
-        "As of Dec 4, 2026, not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One was being installed as of Nov 30, 2026.";
+        "As of Dec 4, 2026, not yet: 0 of 61. None of the 61 United 757s has Starlink yet (each checked on united.com). One was being installed as of Nov 30, 2026.";
       const wasOn = withWas.replace("as of Nov 30", "on Nov 30");
       expect(wasOn.length).toBe(withWas.length - 3);
       for (const room of [withWas.length - 1, wasOn.length, wasOn.length - 1]) {
@@ -1254,7 +1260,7 @@ describe("answerFor edge verdicts", () => {
       // The 757's page of 4 Dec 2026, had its sheet last been read on 30 Nov.
       const summary = answerSummary(data, def, one);
       expect(datedSnippet(summary, DAY, MAX, def.short, shortFormsFor(one, DAY))).toBe(
-        "As of Dec 4, 2026, not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One was being installed as of Nov 30, 2026."
+        "As of Dec 4, 2026, not yet: 0 of 61. None of the 61 United 757s has Starlink yet (each checked on united.com). One was being installed as of Nov 30, 2026."
       );
       // The day a short form is matched against is the day the page prints.
       for (const iso of ["2026-01-01", "2026-05-05", "2026-11-30", "2027-02-28"]) {
@@ -1318,7 +1324,7 @@ describe("answerFor edge verdicts", () => {
       [
         "United's 737 MAX 8: the caveat short, the install news still left off",
         0,
-        "As of Dec 4, 2026, 19 of United's 123 737 MAX 8s have Starlink (15%). 17 of them are verified against united.com. 2 more are listed, not yet verified.",
+        "As of Dec 4, 2026, 19 of 123 United 737 MAX 8s have Starlink (15%). 17 of them are verified against united.com. 2 more are listed, not yet verified.",
       ],
       [
         "United's E175: both caveats, the first short",
@@ -1328,12 +1334,12 @@ describe("answerFor edge verdicts", () => {
       [
         "United's 757: the install, by the sheet's word",
         3,
-        "As of Dec 4, 2026, not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One is being installed per the progress sheet.",
+        "As of Dec 4, 2026, not yet: 0 of 61. None of the 61 United 757s has Starlink yet (each checked on united.com). One is being installed per the progress sheet.",
       ],
       [
-        "United's 737 MAX 9: the install news whole, without the sheet's name",
+        "United's 737 MAX 9: the install news whole, its sheet named in a label",
         6,
-        "As of Dec 4, 2026, 72 of United's 193 737 MAX 9s have Starlink (37%). 2 tails not checked yet. 5 more being installed and 2 awaiting verification.",
+        "As of Dec 4, 2026, 72 of 193 United 737 MAX 9s have Starlink (37%). 2 tails not checked yet. Progress sheet: 5 more being installed, 2 awaiting verification.",
       ],
     ])("%s", (_what, at, expected) => {
       const [, data, def, o] = carriers[at];
@@ -1343,20 +1349,24 @@ describe("answerFor edge verdicts", () => {
       expect((snippet as string).length).toBeLessThanOrEqual(MAX);
     });
 
-    test("the sheet's figures take its name back in a label when a character is freed", () => {
-      // The 737 MAX 9 as it stood later on 4 Dec 2026, with one tail not
-      // checked where the line above has two. "Per the progress sheet" is ten
-      // characters past the limit; the label fits it to the character.
+    test("the sheet's figures lose its name when the characters run out", () => {
+      // The 737 MAX 9 of the line above, with ten tails not checked where it has
+      // two: the label fits the sheet's name to the character. With a hundred
+      // there is no room for it.
       const [, two, def] = carriers[6];
-      const one = { ...two, unchecked: 1, knownOther: two.knownOther + 1 };
-      const { snippet, forms } = worded(one, def, null);
+      const unread = (n: number) => ({ ...two, unchecked: n, knownOther: two.knownOther + 2 - n });
+      const [ten, hundred] = [unread(10), unread(100)];
+      const { snippet, forms } = worded(ten, def, null);
       expect(snippet).toBe(
-        "As of Dec 4, 2026, 72 of United's 193 737 MAX 9s have Starlink (37%). 1 tail not checked yet. Progress sheet: 5 more being installed, 2 awaiting verification."
+        "As of Dec 4, 2026, 72 of 193 United 737 MAX 9s have Starlink (37%). 10 tails not checked yet. Progress sheet: 5 more being installed, 2 awaiting verification."
       );
       expect(snippet).toHaveLength(MAX);
-      // The caveat before it is whole in both: the sheet's name never costs one.
+      expect(worded(hundred, def, null).snippet).toBe(
+        "As of Dec 4, 2026, 72 of 193 United 737 MAX 9s have Starlink (37%). 100 tails not checked yet. 5 more being installed and 2 awaiting verification."
+      );
+      // The caveat before it is whole in each: the sheet's name never costs one.
       const clause = forms.at(-1) as SentenceForms;
-      for (const data of [one, two]) {
+      for (const data of [two, ten, hundred]) {
         const cut = worded(data, def, null).snippet as string;
         expect(cut).toContain(" not checked yet. ");
         expect(clause.slice(2).some((form) => cut.endsWith(` ${form}`))).toBe(true);
@@ -1558,7 +1568,7 @@ describe("answerFor edge verdicts", () => {
       const [, data, def, o] = carriers[0];
       const { text, day } = worded(data, def, o);
       expect(datedSnippet(text, day, MAX, def.short)).toBe(
-        `As of Dec 4, 2026, 19 of United's 123 737 MAX 8s have Starlink (15%). 17 of them are verified against united.com.${TYPE_INVITATION}`
+        `As of Dec 4, 2026, 19 of 123 United 737 MAX 8s have Starlink (15%). 17 of them are verified against united.com.${TYPE_INVITATION}`
       );
     });
   });
@@ -1568,8 +1578,52 @@ describe("answerFor edge verdicts", () => {
     const a = answerFor(data, AS_MAX8, official(12));
     expect(a.rosterShort).toBe(false);
     expect(answerSummary(data, AS_MAX8, a)).toMatch(
-      /^12 of Alaska's 20 737 MAX 8s have Starlink \(60%\), per Alaska\./
+      /^12 of 20 Alaska 737 MAX 8s have Starlink \(60%\), per Alaska\./
     );
+  });
+
+  test("a plane that joins our list never enters the airline's own figure", () => {
+    const theirs = official(12, "2026-12-01", false, 20);
+    const on = (total: number, starlink = 7) => {
+      const data = input({ airline: "AS", total, starlink, checked: 7, unchecked: total - 7 });
+      const a = answerFor(data, AS_MAX8, theirs);
+      const faq = aircraftTypeFaq(data, AS_MAX8, [], theirs)[0].a;
+      const texts = [answerSummary(data, AS_MAX8, a), aircraftTypeTitle(data, AS_MAX8, a), faq];
+      return { a, texts: [...texts, a.headline, a.sentence, a.shareLine ?? ""] };
+    };
+    const before = on(20);
+    const after = on(24);
+    expect(after.a.headline).toBe("12 of 20 (60%), per Alaska.");
+    expect(after.a.sentence).toContain("Alaska reports 12 of 20 Boeing 737 MAX 8s connected.");
+    expect(after.a.shareLine).toBe(before.a.shareLine);
+    expect(answerChipFigure(after.a)).toEqual({ figure: "60%", share: 0.6 });
+    for (const text of after.texts) expect(text).not.toMatch(/of (its |Alaska's )?24\b|50%/);
+    // Our own list is said as ours, and only where the two differ.
+    expect(after.a.sentence).toContain("We list 24 Boeing 737 MAX 8s.");
+    expect(before.texts.join(" ")).not.toContain("We list");
+    // Once we name more than the airline counts, the figure and its base are ours.
+    expect(on(24, 13).a.headline).toBe("13 of 24 (54%).");
+  });
+
+  test("a complete type: a new plane of ours leaves the airline's figure, a missing one changes nothing", () => {
+    const theirs = official(20, "2026-12-01", true, 20);
+    const on = (total: number) =>
+      answerFor(input({ airline: "AS", total, starlink: 0, checked: 0 }), AS_MAX8, theirs);
+    expect(on(21).headline).toBe("20 of 20 (100%), per Alaska.");
+    expect(on(21).sentence).toContain("We list 21 Boeing 737 MAX 8s.");
+    for (const total of [20, 19]) {
+      expect(on(total)).toMatchObject({ kind: "all", effective: total, outOf: total });
+    }
+  });
+
+  test("a typed count of the airline's carries the airline's own total", () => {
+    for (const [code, defs] of Object.entries(AIRCRAFT_PAGES)) {
+      for (const def of defs) {
+        const typed = officialCountFor(code, def.slug);
+        if (!typed || typed.count === 0) continue;
+        expect(typed.total ?? 0, def.slug).toBeGreaterThanOrEqual(typed.count);
+      }
+    }
   });
 
   test("an official count without 'all' never becomes 'every one' on a short roster", () => {
@@ -1613,7 +1667,7 @@ describe("answerFor edge verdicts", () => {
     });
     const a = answerFor(data, UA_787, null);
     expect(a.headline).toBe("1 of 173 (<1%).");
-    expect(answerSummary(data, UA_787, a)).toMatch(/^1 of United's 173 787s has Starlink/);
+    expect(answerSummary(data, UA_787, a)).toMatch(/^1 of 173 United 787s has Starlink/);
     const faq = aircraftTypeFaq(data, UA_787, [], null, { freeAccess: "Yes, free for all." });
     const text = faq.map((f) => f.a).join(" ");
     expect(text).toContain("the one equipped United 787:");

@@ -23,6 +23,7 @@ const ENTRIES = [
   "home",
   // Only on a homepage with the route search, so the others' markup is untouched.
   "home-route-search",
+  "flight-day",
   "route-planner",
   // Not a page's own script: the planner fetches it when a box is first touched.
   "airport-picker",
@@ -31,6 +32,7 @@ const ENTRIES = [
   "mcp",
   "fleet",
   "newly-equipped",
+  "year",
   // The onboard banner's, loaded only by its markup: a visitor not on a
   // Starlink address never fetches it.
   "onboard",

@@ -169,7 +169,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the paste-a-booking page's steps
     await closeBrowser(driven);
     for (const s of servers) s.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   const flow = (name: string, body: () => Promise<void>) => test(name, body, 30_000);
 

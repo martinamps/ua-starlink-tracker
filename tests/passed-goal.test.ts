@@ -117,7 +117,7 @@ describe("goals in the facts file", () => {
   // and was to grow as each year turned; it reads every later year now, so a
   // date of 2028 typed today carries its goal from the day it is typed.
   const AHEAD =
-    /\b(expect\w*|plan\w*|aim\w*|due|will|would|target\w*|on track|scheduled|hop\w+|set to|to follow|to be)\b/i;
+    /\b(expect\w*|plan\w*|aim\w*|due|will|would|target\w*|on track|beginning|starting|completing|scheduled|hop\w+|set to|to follow|to be)\b/i;
   const NAMED =
     /\b(by|in|during|from|before|until|as of|later in|end of|throughout)\b[^.;]{0,40}?\b(202[4-9]|20[3-9]\d)\b/i;
   /** Sentences that match and carry no goal on purpose, with the reason. */
@@ -208,10 +208,23 @@ describe("a typed sentence names its year", () => {
     ],
     klm: [
       {
-        opens: "KLM enabled the complimentary",
+        opens: "KLM was to enable the complimentary",
         why: "'then due … in the months ahead' follows its own day, 22 January 2026, in the same clause",
         said: ["months ahead"],
         by: ["2026-12-31"],
+      },
+    ],
+    american: [
+      {
+        opens: "On American's October 22, 2026 earnings call",
+        why: "'over the next year or so' is quoted as the chief executive's, beside the day it was said",
+        said: ["the next year"],
+        by: ["2027-12-31"],
+      },
+      {
+        opens: "American announced on October 8, 2026",
+        why: "the summary quotes the same words, beside the same day",
+        said: ["the next year"],
       },
     ],
     norwegian: [

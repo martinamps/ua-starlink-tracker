@@ -7,15 +7,16 @@
  *
  * So each tail the Future tab alone names gets a fleet row the way a
  * sighting does (sighted-tails.ts): sighting_only = 1, which keeps it out of
- * every count and public answer (roster.ts) until FR24's list or the sheet's
- * listing names it, or it is equipped. Its own source, "sheet_future", says
+ * every count and public answer (roster.ts) until FR24's list or a Starlink
+ * listing names it, the sheet has it on a working tab and it has flown for
+ * United, or it is equipped. Its own source, "sheet_future", says
  * why it is there. A tail that already has a row of any airline is left as
  * it is, so a stale Future row of a delivered jet changes nothing, and the
  * jet's later listing writes the same row (syncSpreadsheetToFleet clears the
  * flag).
  *
  * The row is never itself a reason to read united.com. Discovery's queue
- * leaves it out (heldOnFutureTabSql) until a listing names the tail or our
+ * leaves it out (heldUnsightedSql) until a listing names the tail or our
  * lookups see it on a United number, the sighting that would have made a row
  * without the tab; from then on it is read as that listed or sighted row
  * would be. Whether our reads of united.com may grow is the owner's call, and

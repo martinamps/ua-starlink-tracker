@@ -6,18 +6,21 @@
  */
 
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
-import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { setAssignmentFetcher, storedTailSightings } from "../src/api/flight-verdict";
 import { renderFlightAnswer } from "../src/client/flight-answer";
 import {
   type AssignmentLogRow,
   departureLocalDate,
   logFlightAssignments,
 } from "../src/database/assignment-log";
-import { archivePastDepartures, updateFlights } from "../src/database/database";
+import {
+  archivePastDepartures,
+  updateFlights,
+  updateLastFlightCheck,
+} from "../src/database/database";
 import { noteLeftDepartures } from "../src/database/left-departures";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
-import { loggedTailLookup } from "../src/server/watch";
 import {
   type WatchIcsInput,
   buildFlownWatchIcs,
@@ -37,6 +40,7 @@ import {
   jsonOf,
   makeSyntheticDb,
   openSnapshot,
+  readableText,
   req,
 } from "./helpers";
 
@@ -445,7 +449,10 @@ describe("assignment log and same-day alternatives (synthetic)", () => {
     updateFlights(db, "N11111", []);
     const after = await bodyOf(app, `/cal/UA123/${date}.ics`, UA_HOST);
     expectWellFormedIcs(after.text);
-    expect(prop(after.text, "SUMMARY")).toBe("Swapped: UA123 · No Starlink (N22222\\, Thales)");
+    // "So far" goes by the hours still ahead, which move with the clock.
+    expect(prop(after.text, "SUMMARY")?.replace(" so far", "")).toBe(
+      "Swapped: UA123 · No Starlink (N22222\\, Thales)"
+    );
     expect(Number(prop(after.text, "SEQUENCE"))).toBe(2);
 
     const rows = db.query("SELECT tail_number, starlink FROM flight_assignment_log").all();
@@ -629,7 +636,9 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     expect(fr24Calls).toBe(callsBefore);
     expectWellFormedIcs(ics.text);
     const text = icsLines(ics.text).join("");
-    expect(prop(ics.text, "SUMMARY")).toBe("UA675 · No Starlink (N14502\\, Viasat)");
+    expect(prop(ics.text, "SUMMARY")?.replace(" so far", "")).toBe(
+      "UA675 · No Starlink (N14502\\, Viasat)"
+    );
     expect(prop(ics.text, "DTSTART")).toBe(
       `${new Date(denDep * 1000).toISOString().slice(0, 19).replace(/[-:]/g, "")}Z`
     );
@@ -643,10 +652,15 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     addPlane(db, "N11111", "Starlink");
     updateFlights(db, "N11111", [leg("UA675", "DEN", "ORD", denDep)]);
     updateFlights(db, "N11111", []);
+    // The updater stamps the read, so what it logged before is no sighting since.
+    updateLastFlightCheck(db, "N11111", true);
     updateFlights(db, "N64809", [leg("UA675", "ORD", "MSP", ordDep)]);
     const ics = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
     expectWellFormedIcs(ics.text);
-    expect(prop(ics.text, "SUMMARY")).toContain("Starlink ✅ ORD→MSP\\, DEN→ORD unknown · N64809");
+    // The page gives the open leg its odds, so the entry does too.
+    expect(prop(ics.text, "SUMMARY")).toMatch(
+      /Starlink ✅ ORD→MSP\\, DEN→ORD \d+% chance · N64809/
+    );
     expect(prop(ics.text, "DESCRIPTION")).toContain(
       "Not the whole flight: the yes is for ORD → MSP\\;"
     );
@@ -721,8 +735,8 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     updateFlights(db, "N64809", [leg("UA675", "ORD", "MSP", ordDep)]);
     const ics = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
     expectWellFormedIcs(ics.text);
-    expect(prop(ics.text, "SUMMARY")).toContain(
-      "Starlink ✅ ORD→MSP\\, DEN→ORD unknown if flown · N64809"
+    expect(prop(ics.text, "SUMMARY")).toMatch(
+      /Starlink ✅ ORD→MSP\\, DEN→ORD \d+% chance if flown · N64809/
     );
   });
 
@@ -739,7 +753,14 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     ).run();
     const ics = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
     expectWellFormedIcs(ics.text);
-    expect(prop(ics.text, "SUMMARY")).not.toContain("N64809");
+    // Each leg by its own plane, as the page tells them.
+    expect(prop(ics.text, "SUMMARY")).toBe(
+      "UA675 · Starlink ✅ DEN→ORD on N11111 and ORD→MSP on N64809"
+    );
+    const page = readableText(
+      (await bodyOf(createApp(db), `/check-flight/UA675/${date}`, UA_HOST)).text
+    );
+    expect(page).toContain("has Starlink (DEN → ORD on N11111, ORD → MSP on N64809, verified)");
     expect(prop(ics.text, "DTSTART")).toBe(
       `${new Date(denDep * 1000).toISOString().slice(0, 19).replace(/[-:]/g, "")}Z`
     );
@@ -874,6 +895,42 @@ describe("the feed never says no where the flight page says yes (synthetic)", ()
     expect(await feed(db)).not.toContain("No Starlink");
   });
 
+  // The sheet dropped the plane; the fleet row it left behind still says
+  // "confirmed". The page counts only planes on the list.
+  describe("a plane taken off our list whose fleet row still says Starlink", () => {
+    const A = leg("DEN", "ORD", now + 3 * HOUR);
+    const offList = () => {
+      const db = seed();
+      addFleet(db, "N4OFF", "confirmed");
+      look(db, "N4OFF", A, now - HOUR);
+      return db;
+    };
+
+    test("the entry gives the odds, as the page does, and no yes", async () => {
+      const db = offList();
+      const answer = await page(db);
+      expect(answer.hasStarlink).toBeNull();
+      const html = await bodyOf(createApp(db), `/check-flight/UA675/${date}`, UA_HOST);
+      expect(/About \d+% chance UA675/.test(html.text)).toBe(true);
+      const said = await feed(db);
+      expect(said).not.toMatch(/✅|No Starlink|Probably|N4OFF/);
+    });
+
+    test("a no on another leg isn't given for the whole flight either", async () => {
+      const db = offList();
+      look(db, "N2NOT", leg("ORD", "MSP", now + 6 * HOUR), now - HOUR);
+      expect((await page(db)).hasStarlink).not.toBe(false);
+      expect(await feed(db)).not.toMatch(/✅|No Starlink|Probably/);
+    });
+
+    test("back on the list, its flight is a yes again", async () => {
+      const db = offList();
+      addPlane(db, "N4OFF", "Starlink");
+      expect((await page(db)).hasStarlink).toBe(true);
+      expect(await feed(db)).toContain("N4OFF");
+    });
+  });
+
   test("a leg that left on its Starlink plane keeps its yes for the day", async () => {
     const db = seed();
     const A = leg("DEN", "ORD", now - 3 * HOUR);
@@ -947,6 +1004,13 @@ describe("a past-dated feed answers from the stored record alone (synthetic)", (
       first: dep(date) - 90000,
       last: dep(date),
     });
+    // Listed when it flew, and no check of ours ever settled it: no plain yes.
+    const unverified = await bodyOf(createApp(db), `/cal/UA123/${date}.ics`, UA_HOST);
+    expect(prop(unverified.text, "SUMMARY")).toBe(
+      "Flown: UA123 SFO→EWR · probably Starlink N11111"
+    );
+    expect(unverified.text.replace(/\r?\n[ \t]/g, "")).toContain("we haven't verified it");
+    addFleet(db, "N11111", "confirmed", { verifiedWifi: "Starlink" });
     const { status, text: body } = await bodyOf(createApp(db), `/cal/UA123/${date}.ics`, UA_HOST);
     expect(status).toBe(200);
     expectWellFormedIcs(body);
@@ -1037,7 +1101,9 @@ describe("a past-dated feed answers from the stored record alone (synthetic)", (
       last_seen: 1_790_870_400 - 6 * 3600,
     };
     expect(flownConfirmed(row)).toBe(true);
-    expect(flownSummary("UA123", row)).toBe("Flown: UA123 SFO→EWR · Starlink ✅ N24508");
+    expect(flownSummary("UA123", row)).toBe(
+      "Flown: UA123 SFO→EWR · was assigned a Starlink plane: N24508"
+    );
     const quiet = { ...row, last_seen: row.last_seen - 1 };
     expect(flownConfirmed(quiet)).toBe(false);
     expect(flownSummary("UA123", quiet)).toContain("aircraft not confirmed");
@@ -1060,6 +1126,8 @@ describe("a past-dated feed answers from the stored record alone (synthetic)", (
   const flownEntry = async (legs: LegRow[]) => {
     const db = makeSyntheticDb();
     const date = isoDaysFromNow(-3);
+    const starlinkTails = new Set(legs.filter((l) => l[3] === 1).map((l) => l[2]));
+    for (const tail of starlinkTails) addFleet(db, tail, "confirmed", { verifiedWifi: "Starlink" });
     for (const [from, to, tail, starlink, after, quiet = 1] of legs) {
       const leaves = dep(date) + after * 3600;
       db.query(
@@ -1224,7 +1292,7 @@ describe("a past-dated feed answers from the stored record alone (synthetic)", (
   });
 });
 
-describe("logged-tail fallback: one segment per leg (synthetic)", () => {
+describe("stored look-ups: one segment per leg (synthetic)", () => {
   const now = Math.floor(Date.now() / 1000);
   const row = (
     departure_airport: string,
@@ -1245,21 +1313,25 @@ describe("logged-tail fallback: one segment per leg (synthetic)", () => {
     first_seen: last_seen - 600,
     last_seen,
   });
-  const lookup = (rows: AssignmentLogRow[]) =>
-    loggedTailLookup(rows)(createReaderFactory(makeSyntheticDb())("UA"), "UA1234", "", 0, 0, now);
+  const stored = (rows: AssignmentLogRow[]) => {
+    const reader = createReaderFactory(makeSyntheticDb())("UA");
+    const logged = { ...reader, getAssignmentHistory: () => rows };
+    const date = "2026-12-01";
+    return storedTailSightings(logged, ["UA1234"], date, now, now + 86400, new Set(), now);
+  };
 
-  test("KSFO and SFO rows of one leg give one segment, the newest tail", async () => {
+  test("KSFO and SFO rows of one leg give one segment, the newest tail", () => {
     const dep = now + 86400;
-    const segs = await lookup([
+    const segs = stored([
       row("KSFO", "KDEN", "N11111", dep, now - 3600),
       row("SFO", "DEN", "N22222", dep, now - 60),
     ]);
     expect(segs?.map((s) => s.tail_number)).toEqual(["N22222"]);
   });
 
-  test("a true two-leg flight keeps one segment per leg, in order; unmapped codes pass through", async () => {
+  test("a true two-leg flight keeps one segment per leg, in order; unmapped codes pass through", () => {
     const dep = now + 86400;
-    const segs = await lookup([
+    const segs = stored([
       row("MMUN", "KIAH", "N33333", dep, now - 60),
       row("IAH", "SFO", "N44444", dep + 4 * 3600, now - 60),
       row("KIAH", "KSFO", "N55555", dep + 4 * 3600, now - 600),

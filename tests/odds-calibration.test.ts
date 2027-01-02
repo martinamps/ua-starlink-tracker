@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { createReaderFactory } from "../src/database/reader";
 import type { KeptFlightLeg } from "../src/database/route-flights";
@@ -35,6 +35,7 @@ import {
   formatSharedLines,
   formatSplitLines,
   formatTypeLine,
+  formatWidebodyLines,
   labelCheck,
   pooledAt,
   replayOdds,
@@ -594,6 +595,101 @@ describe("odds calibration: the replay", () => {
     const run = await runOddsCalibration(db, "UA", now);
     const again = await replayOdds(db, "UA", now);
     expect(run.rows).toEqual(again.rows);
+  });
+
+  test("widebody departures, by the number's last seven as of the ask", async () => {
+    const { db, now, today } = seeded();
+    // One 787 of four with Starlink. UA900 flew it on every third day, UA901
+    // never, UA902 has too few departures behind it, and UA903 took over the
+    // plane yesterday, which no ask before that could know.
+    for (const [i, tail] of ["N901WB", "N902WB", "N903WB", "N904WB"].entries()) {
+      addFleet(db, tail, i === 0 ? "confirmed" : "negative", { aircraftType: "Boeing 787-9" });
+      if (i === 0) addPlane(db, tail, "Starlink", { aircraft: "Boeing 787-9" });
+    }
+    const draw = db.query(
+      "INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen) VALUES (?, ?, ?, ?)"
+    );
+    const fly = (fn: string, tail: string, d: number, hour: number) => {
+      const t = today - d * DAY_SEC + hour * 3600;
+      draw.run(fn, tail, t, t + 9 * 3600);
+    };
+    for (let d = 60; d >= 1; d--) {
+      fly("UA900", d % 3 === 0 ? "N901WB" : "N902WB", d, 9);
+      fly("UA901", "N903WB", d, 10);
+      if (d <= 4) fly("UA902", "N904WB", d, 11);
+      fly("UA903", d === 1 ? "N901WB" : "N904WB", d, 12);
+    }
+    const { departures } = await replayOdds(db, "UA", now);
+    const at3 = departures.filter((d) => d.horizon === 3 && d.lastWidebodies !== undefined);
+    const lastOf = (fn: string) =>
+      new Set(at3.filter((d) => d.flightNumber === fn).map((d) => d.lastWidebodies));
+    expect([...lastOf("UA900")].sort()).toEqual([2, 3]);
+    expect([...lastOf("UA901")]).toEqual([0]);
+    expect([...lastOf("UA902")]).toEqual([null]);
+    expect([...lastOf("UA903")]).toEqual([0]);
+    // A narrowbody's departure is in none of them.
+    expect(departures.some((d) => d.family === "B737-MAX9" && "lastWidebodies" in d)).toBe(false);
+
+    const lines = formatWidebodyLines("UA", departures);
+    for (const line of lines) {
+      expect(line).toMatch(
+        /^odds-calibration-widebody UA \d+d last7=(any|none|1-2|3\+|short) n=\d+ numbers=\d+ shown=[\d.]+% dated=[\d.]+% flown=[\d.]+% gap=[+-][\d.]+pt dated_gap=[+-][\d.]+pt$/
+      );
+    }
+    const n = (group: string) =>
+      Number(lines.find((l) => l.includes(` 3d last7=${group} `))?.match(/ n=(\d+)/)?.[1] ?? 0);
+    expect(n("none") + n("1-2") + n("3+") + n("short")).toBe(n("any"));
+    expect(n("any")).toBe(at3.length);
+    const three = at3.filter((d) => d.lastWidebodies === 3);
+    expect(lines.find((l) => l.includes(" 3d last7=3+ "))).toContain(
+      `flown=${((three.filter((d) => d.flown).length / three.length) * 100).toFixed(1)}%`
+    );
+    db.close();
+  });
+
+  test("the daily run pauses between its summaries", async () => {
+    const { db, now } = seeded();
+    const summaries = {
+      types: "odds-calibration UA B737-MAX9",
+      table: "odds-calibration UA ",
+      split: "odds-calibration-split",
+      raw: "odds-calibration-raw",
+      ahead: "odds-calibration-ahead",
+      arms: "odds-calibration-arms",
+      pool: "odds-calibration-near-pool",
+      sightings: "leg sightings",
+    };
+    const heldTogether: string[][] = [];
+    let since = new Set<string>();
+    let running = true;
+    const eachTurn = () => {
+      if (since.size) heldTogether.push([...since]);
+      since = new Set();
+      if (running) setImmediate(eachTurn);
+    };
+    setImmediate(eachTurn);
+    const log = spyOn(console, "log").mockImplementation((line: unknown) => {
+      const of = Object.entries(summaries).find(([, head]) => String(line).includes(head));
+      if (of) since.add(of[0]);
+    });
+    try {
+      await runOddsCalibration(db, "UA", now);
+      await new Promise((done) => setTimeout(done, 5));
+    } finally {
+      running = false;
+      log.mockRestore();
+    }
+    // Every summary is logged, and the loop turns after each.
+    expect(heldTogether).toEqual([
+      ["table"],
+      ["types"],
+      ["split"],
+      ["raw"],
+      ["ahead"],
+      ["arms"],
+      ["pool"],
+      ["sightings"],
+    ]);
   });
 
   test("no replay outside United, whose sweep and model it reads", async () => {

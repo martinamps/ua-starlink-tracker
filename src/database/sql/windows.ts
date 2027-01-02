@@ -48,6 +48,10 @@ export function inLookupWindow(start: number, end: number, now = unixNow()): boo
   return lookupWindowPosition(start, end, now) === "inside";
 }
 
+/** Past this long unseen, a flight number's type rule no longer says yes by
+ * itself (src/server/unseen-flight.ts). */
+export const FLIGHT_UNSEEN_DAYS = 14;
+
 /** "Recently" on a route: the assignment log's own retention. Numbers last
  * seen on a pair longer ago are mostly schedule changes now flying elsewhere. */
 export const ROUTE_RECENT_DAYS = 7;

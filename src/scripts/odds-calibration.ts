@@ -8,8 +8,9 @@
  * priced as the unscoped answer (predictLegOrFlight) would have priced it at
  * midnight UTC 2, 3, 7, 14 and 21 days before its day, from what was known then,
  * with each tail's Starlink status as it stood then and the legs the
- * assignment log held then (oddsReplay). An ask whose week the kept log no
- * longer holds whole is left out, and the coverage lines count it. Flown
+ * assignment log held then, or an older day of a number it held none of
+ * (oddsReplay). An ask whose week the kept log no longer holds whole is left
+ * out, and the coverage lines count it. Flown
  * is the tail's status at departure: equipped today and listed by then, the
  * listing dates the rollout outlook reads. `shown` is the figure served on
  * the fleet as it stood, swap pool included, which misses the installs
@@ -75,6 +76,12 @@
  * gain can be read against its spread from day to day (formatOwnLines):
  *   odds-calibration-own UA mainline 3d all path=number legs_at_ask=no arm=candidate weight=0.15 n=5300 shown=9.8% flown=8.4% gap=-1.4pt brier=0.0790 priced=5270
  *   odds-calibration-own-day UA mainline 3d day=2026-12-10 path=number legs_at_ask=no n=390 priced=388 flown=8.2% served=13.1% candidate=9.6% served_brier=0.0890 candidate_brier=0.0800 gain=-0.0090
+ * The widebody lines score the departures a widebody flew by how many of the
+ * number's last LAST_WIDEBODIES widebody departures before the ask flew
+ * Starlink: few widebodies have it and they keep to their routes, so a number
+ * that flew it lately can fly it more often than its price says
+ * (formatWidebodyLines):
+ *   odds-calibration-widebody UA 3d last7=3+ n=120 numbers=14 shown=15.0% dated=16.2% flown=27.0% gap=+12.0pt dated_gap=+10.8pt
  * Nothing here reaches a page.
  */
 
@@ -82,6 +89,7 @@ import { Database } from "bun:sqlite";
 import { inferSubfleet } from "../airlines/flight-number";
 import { AIRLINES } from "../airlines/registry";
 import { ASSIGNMENT_LOG_RETENTION_DAYS } from "../database/assignment-log";
+import { bodyClassOf } from "../database/database";
 import { listingTimes } from "../database/outlook";
 import { createReaderFactory } from "../database/reader";
 import { programmeRoster } from "../database/roster";
@@ -105,7 +113,7 @@ import {
   oddsReplay,
   projectedOdds,
   projectsOnDate,
-  sightingTally,
+  sightingTallySteps,
 } from "./starlink-predictor";
 
 /** Days before the departure's day that the odds are priced. 2 is the
@@ -143,6 +151,8 @@ export const SHARED_POOL_WEIGHTS = [0.5, 0.6, 0.7] as const;
 export const NEAR_POOL_WEIGHTS = [0, 0.1, 0.2, 0.3, 0.4] as const;
 /** What a departure off the number path keeps in nearPoolArms: nothing. */
 const NO_NEAR_ARMS: readonly number[] = [];
+/** The widebody departures of a number the widebody lines look back over. */
+const LAST_WIDEBODIES = 7;
 
 type Subfleet = "mainline" | "express";
 
@@ -177,8 +187,9 @@ export interface ScoredDeparture {
   asLegDated: number | null;
   /** The number departed on a pair in the log as it stood at the ask, in the
    * leg window before it: the legs the price read (OddsReplay.loggedPairs at
-   * the ask). Always so on the leg paths; on the number path, a leg the ask
-   * held but could not price from. */
+   * the ask). On the leg paths, not so where the price took a day from before
+   * the log's week; on the number path, a leg the ask held but could not price
+   * from. */
   legsAtAsk: boolean;
   /** The number departed on a logged leg in the week before the run: the test
    * the replay read every path from before it read the log as of the ask. It
@@ -200,6 +211,9 @@ export interface ScoredDeparture {
    * before the ask or an arrival airport filled in, may have made the pair, so
    * the ask may not have held it. False on the other paths. */
   revisable: boolean;
+  /** Where a widebody flew it: of the number's last LAST_WIDEBODIES widebody
+   * departures before the ask, how many flew Starlink; null with fewer. */
+  lastWidebodies?: number | null;
 }
 
 /** What the band table reads of a departure. */
@@ -330,13 +344,19 @@ export function tabulate(departures: readonly Priced[]): CalibrationRun["rows"] 
 }
 
 export function tabulateTypes(departures: ScoredDeparture[]): TypeRow[] {
-  const families = [...new Set(departures.map((d) => d.family))].sort();
-  return families
+  const byFamily = new Map<string, ScoredDeparture[]>();
+  for (const d of departures) {
+    const list = byFamily.get(d.family);
+    if (list) list.push(d);
+    else byFamily.set(d.family, [d]);
+  }
+  return [...byFamily.keys()]
+    .sort()
     .flatMap((family) =>
       CALIBRATION_HORIZONS.map((horizon) => ({
         family,
         horizon,
-        all: summaryOf(departures.filter((d) => d.family === family && d.horizon === horizon)),
+        all: summaryOf((byFamily.get(family) ?? []).filter((d) => d.horizon === horizon)),
       }))
     )
     .filter((r) => r.all.n > 0);
@@ -760,6 +780,42 @@ export function formatNearPoolLines(
   return lines;
 }
 
+const LAST_SEVEN: ReadonlyArray<readonly [string, (k: number | null) => boolean]> = [
+  ["any", () => true],
+  ["none", (k) => k === 0],
+  ["1-2", (k) => k !== null && k > 0 && k < 3],
+  ["3+", (k) => k !== null && k >= 3],
+  ["short", (k) => k === null],
+];
+
+/**
+ * Widebody departures per days ahead, by how many of the number's last seven
+ * widebody departures flew Starlink as of the ask: `shown` the odds as priced,
+ * `dated` the figure a dated answer serves. `short`: the number had flown
+ * fewer than seven. `numbers` is how many flight numbers a line rests on,
+ * since one number flies every day.
+ */
+export function formatWidebodyLines(
+  airline: string,
+  departures: readonly ScoredDeparture[]
+): string[] {
+  const lines: string[] = [];
+  for (const horizon of CALIBRATION_HORIZONS) {
+    for (const [group, holds] of LAST_SEVEN) {
+      const ds = departures.filter(
+        (d) => d.horizon === horizon && d.lastWidebodies !== undefined && holds(d.lastWidebodies)
+      );
+      if (ds.length === 0) continue;
+      const { n, shown, projected, flown } = cellOf(ds);
+      const numbers = new Set(ds.map((d) => d.flightNumber)).size;
+      lines.push(
+        `odds-calibration-widebody ${airline} ${horizon}d last7=${group} n=${n} numbers=${numbers} shown=${pct(shown)} dated=${pct(projected)} flown=${pct(flown)} gap=${pts(flown - shown)} dated_gap=${pts(flown - projected)}`
+      );
+    }
+  }
+  return lines;
+}
+
 /** Number-path departures by whether the number had a leg in the log at the
  * ask (legsAtAsk): all of them, then each side. */
 const LEGS_AT_ASK: ReadonlyArray<readonly [string, (d: ScoredDeparture) => boolean]> = [
@@ -1078,6 +1134,7 @@ export async function replayOdds(
     return since !== undefined && since !== null && since <= at;
   };
 
+  const isWidebody = (tail: string) => bodyClassOf(familyOf.get(tail) ?? "") === "widebody";
   const today = Math.floor(now / DAY_SEC) * DAY_SEC;
   const testFrom = today - testDays * DAY_SEC;
   const tests = reader
@@ -1105,10 +1162,11 @@ export async function replayOdds(
   }
   const asOfs = [...cutoffs.keys()].sort((a, b) => a - b);
 
-  const replay = oddsReplay(reader, now, asOfs[0] ?? now);
   // It runs inside the server: every block of work below ends in a pause, so
   // requests get through between them.
   const pause = () => sleep(opts.yieldMs ?? 0);
+  await pause();
+  const replay = oddsReplay(reader, now, asOfs[0] ?? now);
   await pause();
   // The rows oddsReplay rebuilds each ask's log from, by number, to tell a
   // pair the ask held from one a later revision may have made.
@@ -1135,6 +1193,19 @@ export async function replayOdds(
   const coverage = new Map<number, Coverage>(
     CALIBRATION_HORIZONS.map((horizon) => [horizon, { horizon, departures: 0, replayed: 0 }])
   );
+  const widebodyDraws = new Map<string, Array<{ at: number; starlink: boolean }>>();
+  const lastWidebodies = (fn: string, asOf: number): number | null => {
+    let flownBy = widebodyDraws.get(fn);
+    if (!flownBy) {
+      flownBy = reader
+        .getAdsbFlightDrawsFor(fn, 0)
+        .filter((d) => isWidebody(d.tail_number))
+        .map((d) => ({ at: d.first_seen, starlink: equippedBy(d.tail_number, d.first_seen) }));
+      widebodyDraws.set(fn, flownBy);
+    }
+    const last = flownBy.filter((d) => d.at < asOf).slice(-LAST_WIDEBODIES);
+    return last.length < LAST_WIDEBODIES ? null : last.filter((d) => d.starlink).length;
+  };
   const legsAtRun = new Map<string, boolean>();
   const rebuiltOn = new Map<number, Set<number>>(SHARED_HORIZONS.map((h) => [h, new Set()]));
   for (const [asOf, targets] of [...cutoffs].sort((a, b) => a[0] - b[0])) {
@@ -1245,6 +1316,9 @@ export async function replayOdds(
                 )
               : NO_NEAR_ARMS,
           revisable: revised,
+          ...(isWidebody(d.tail_number) && {
+            lastWidebodies: lastWidebodies(d.flight_number, asOf),
+          }),
         });
       }
     }
@@ -1253,14 +1327,18 @@ export async function replayOdds(
   const sharedDays = [...byDay.keys()]
     .filter((day) => SHARED_HORIZONS.every((h) => rebuiltOn.get(h)?.has(day)))
     .sort((a, b) => a - b);
+  const rows = tabulate(departures);
+  await pause();
+  const types = tabulateTypes(departures);
+  await pause();
   return {
     departures,
     labels,
     coverage: [...coverage.values()],
     keptFrom: replay.keptFrom,
     sharedDays,
-    rows: tabulate(departures),
-    types: tabulateTypes(departures),
+    rows,
+    types,
   };
 }
 
@@ -1285,22 +1363,36 @@ export async function runOddsCalibration(
       arm: "projected",
     });
   }
-  for (const row of run.types) info(formatTypeLine(airline, row));
-  for (const row of tabulateSplits(run.departures).rows) {
-    for (const line of formatSplitLines(airline, row)) info(line);
+  const { departures } = run;
+  // Each of these reads every departure scored: a pause before each, as in
+  // replayOdds.
+  const blocks: Array<() => string[]> = [
+    () => run.types.map((row) => formatTypeLine(airline, row)),
+    () => tabulateSplits(departures).rows.flatMap((row) => formatSplitLines(airline, row)),
+    () => formatRawLines(airline, departures),
+    () => formatAheadLines(airline, departures),
+    () => formatArmLines(airline, departures),
+    () => formatLeakLines(airline, departures),
+    () => formatCoverageLines(airline, run),
+    () => formatSharedLines(airline, departures, run.sharedDays ?? []),
+    () => formatNearPoolLines(airline, departures),
+    () => formatOwnLines(airline, departures),
+    () => formatWidebodyLines(airline, departures),
+  ];
+  for (const lines of blocks) {
+    await sleep(0);
+    for (const line of lines()) info(line);
   }
-  for (const line of formatRawLines(airline, run.departures)) info(line);
-  for (const line of formatAheadLines(airline, run.departures)) info(line);
-  for (const line of formatArmLines(airline, run.departures)) info(line);
-  for (const line of formatLeakLines(airline, run.departures)) info(line);
-  for (const line of formatCoverageLines(airline, run)) info(line);
-  for (const line of formatSharedLines(airline, run.departures, run.sharedDays ?? [])) info(line);
-  for (const line of formatNearPoolLines(airline, run.departures)) info(line);
-  for (const line of formatOwnLines(airline, run.departures)) info(line);
   for (const l of run.labels ?? []) info(formatLabelLine(airline, l));
   try {
     const oneDay: OneDayPair[] = [];
-    const sightings = sightingTally(createReaderFactory(db)(airline), now, oneDay);
+    const steps = sightingTallySteps(createReaderFactory(db)(airline), now, oneDay);
+    let step = steps.next();
+    while (!step.done) {
+      await sleep(0);
+      step = steps.next();
+    }
+    const sightings = step.value;
     info(`odds calibration ${airline}: leg sightings ${JSON.stringify(sightings)}`);
     for (const line of formatOneDayLines(airline, oneDay)) info(line);
     for (const [outcome, value] of Object.entries(sightings)) {

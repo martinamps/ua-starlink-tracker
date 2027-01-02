@@ -1,14 +1,6 @@
 import type { FleetPulse } from "../../types";
-import { IN_THE_AIR_ID } from "../fleet/in-the-air";
+import { IN_THE_AIR_ID, QuietSchedule, scheduleQuiet } from "../fleet/in-the-air";
 import { LINK, StatInline } from "../layout";
-import { utcDayTime } from "../ui/format";
-
-/**
- * Past this since the newest schedule write, the updater has stopped: it
- * writes a plane every few seconds, so the stored legs only run out and a
- * count read from them falls toward zero while nothing flies less.
- */
-export const IN_AIR_SCHEDULE_STALE_SEC = 3 * 3600;
 
 /** What the homepage line reads: /fleet's own pulse, and when the schedule
  * under it was last written. */
@@ -33,13 +25,12 @@ export function HomeInAir({ data }: { data: HomeInAirData }) {
   const href = `/fleet#${IN_THE_AIR_ID}`;
   const box = "mt-2 text-sm text-secondary text-pretty";
 
-  if (pulse.asOf - scheduleAt > IN_AIR_SCHEDULE_STALE_SEC) {
+  if (scheduleQuiet(pulse, scheduleAt)) {
     return (
       <>
         {" "}
         <p id="home-in-air" className={box}>
-          Flight schedules were last refreshed {utcDayTime(scheduleAt)}, so there is no count of
-          Starlink planes in the air right now.
+          <QuietSchedule scheduleAt={scheduleAt} />
         </p>
       </>
     );

@@ -17,8 +17,18 @@ import { FlightRadar24API, resetFr24SlotClock } from "../src/api/flightradar24-a
 import { datePassed } from "../src/client/flight-answer";
 import { pruneAssignmentLog } from "../src/database/assignment-log";
 import { hasLeft } from "../src/database/left-departures";
+import { getTailRecentFlights } from "../src/database/tails";
 import { createApp } from "../src/server/app";
-import { addFleet, addPlane, bodyOf, makeFreshDb, readableText, utc } from "./helpers";
+import {
+  addFleet,
+  addPlane,
+  bodyOf,
+  jsonOf,
+  makeFreshDb,
+  mcpTool,
+  readableText,
+  utc,
+} from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
@@ -170,7 +180,7 @@ test("a plane that flew its flight stays on it, though its list turns to an old 
   await poll({ ...entry(), status: { text: "Canceled" } }, later);
   expect(await summary()).not.toContain("ancelled");
   clock(ARR + 3 * DAY);
-  expect(await summary()).toMatch(/^Flown: UA5591 IAH→ECP · Starlink ✅ N162SY/);
+  expect(await summary()).toBe("Flown: UA5591 IAH→ECP · Starlink ✅ N162SY");
 });
 
 test("moved to a plane whose list shows it gone, it isn't told as flown by the first", async () => {
@@ -202,6 +212,7 @@ test("back at the gate and gone again on another plane, it was flown by that one
   await pollOf(PLANE, first, later);
   clock(ARR + 3 * DAY);
   expect(await summary()).toMatch(/^Flown: UA5591 IAH→ECP · Starlink ✅ N746YX/);
+  expect(await page()).toContain("had a Starlink plane");
 });
 
 test("the last flight out and the next morning's of one number stay two", async () => {
@@ -279,4 +290,201 @@ test("a number that leaves several airports is past its date once it is over at 
   expect(datePassed({ ...at("2026-12-24T07:28:00Z"), ...zones })).toBe(false);
   expect(datePassed({ ...at("2026-12-24T08:00:00Z"), ...zones })).toBe(true);
   expect(datePassed({ ...at("2026-12-24T07:28:00Z"), originZone: "America/Chicago" })).toBe(true);
+});
+
+test("a leg whose plane the feed then lists on another flight over the same hours is not told as its own", async () => {
+  const flown = () =>
+    getTailRecentFlights(db, "UA", PLANE, ARR + 5 * HOUR).map((f) => f.flight_number);
+  const other = {
+    identification: { id: null, row: 2, number: { default: "UA5333" }, callsign: "SKW5333" },
+    airport: { ...entry().airport, destination: { code: { iata: "SBA", icao: "KSBA" } } },
+  };
+  await poll(entry());
+  clock(ARR + 600);
+  const out = DEP + 1260;
+  const time = {
+    scheduled: { departure: out, arrival: ARR + 3 * HOUR },
+    estimated: { departure: null, arrival: null },
+    real: { departure: out, arrival: null },
+  };
+  await poll({ ...other, time }, later);
+  clock(ARR + 5 * HOUR);
+  expect(flown()).not.toContain("UA5591");
+});
+
+describe("a plane whose own list shows that it flew the flight", () => {
+  const OTHER = "N746YX";
+  const HUB = "airlinestarlinktracker.com";
+  const other = { ...later, identification: { ...later.identification, row: 2 } };
+  /** Another flight of the plane's over the same hours, which takes it off this one. */
+  const instead = {
+    ...entry(),
+    identification: { id: null, row: 3, number: { default: "UA5777" }, callsign: "SKW5777" },
+    airport: {
+      origin: { code: { iata: "IAH", icao: "KIAH" } },
+      destination: { code: { iata: "MSN", icao: "KMSN" } },
+    },
+  };
+  const flew = entry({ left: DEP + 600, landed: ARR });
+  // 11:30 PM in Houston on the 23rd and 1 AM on the 24th: the UTC day is the 24th at both.
+  const EVENING = utc("2026-12-24T05:30:00Z");
+  const NEXT_DAY = utc("2026-12-24T07:00:00Z");
+
+  beforeEach(() => {
+    addPlane(db, OTHER, "Starlink", { aircraft: "Embraer E175LL" });
+    addFleet(db, OTHER, "confirmed", { aircraftType: "Embraer E175LL", verifiedWifi: "Starlink" });
+  });
+
+  function withoutStarlink() {
+    db.run("UPDATE starlink_planes SET verified_wifi = 'Viasat' WHERE TailNumber = ?", [OTHER]);
+    db.run(
+      "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Viasat' WHERE tail_number = ?",
+      [OTHER]
+    );
+  }
+
+  /** Both flight APIs and the assistants' tool, where no lookup is made. */
+  async function assistantsName(tail: string) {
+    const q = `flight_number=UA5591&date=${DATE}`;
+    for (const path of ["/api/check-flight", "/api/check-any-flight"]) {
+      const body = await jsonOf(createApp(db), `${path}?${q}`, HUB);
+      expect(body.hasStarlink).toBe(true);
+      expect(body.flights.map((f: { tail_number: string }) => f.tail_number)).toEqual([tail]);
+    }
+    const { text } = await mcpTool(createApp(db), HUB, "check_flight", {
+      flight_number: "UA5591",
+      date: DATE,
+    });
+    expect(text).toContain("verified Starlink aircraft");
+    expect(text).toContain(tail);
+  }
+
+  /** The page and the calendar name `tail` that evening, the assistants' answers
+   * too once the date is over, and the calendar still does past the log's week. */
+  async function allSayItFlew(tail: string) {
+    clock(EVENING);
+    expect(await page()).toContain(`Yes — UA5591 on Dec 23 had Starlink (${tail}`);
+    expect(await summary()).toContain(`Starlink ✅ ${tail}`);
+
+    clock(NEXT_DAY);
+    const text = await page();
+    expect(text).toContain("had a Starlink plane");
+    expect(text).toContain(tail);
+    expect(text).not.toContain("can't confirm");
+    expect(await summary()).toBe(`Flown: UA5591 IAH→ECP · Starlink ✅ ${tail}`);
+    await assistantsName(tail);
+
+    clock(ARR + 9 * DAY);
+    pruneAssignmentLog(db, ARR + 9 * DAY);
+    expect(await summary()).toBe(`Flown: UA5591 IAH→ECP · Starlink ✅ ${tail}`);
+  }
+
+  test("last seen on it nine hours before", async () => {
+    clock(DEP - 9 * HOUR);
+    await poll(entry());
+    clock(ARR + HOUR);
+    await poll(flew, later);
+    await allSayItFlew(PLANE);
+  });
+
+  test("never seen on it before it left", async () => {
+    await poll(entry());
+    clock(DEP - 2 * HOUR);
+    await poll(instead, later);
+    await pollOf(OTHER, other);
+    clock(ARR + HOUR);
+    await pollOf(OTHER, flew, other);
+    await allSayItFlew(OTHER);
+  });
+
+  test("taken off it and put back", async () => {
+    await poll(entry());
+    clock(DEP - 2 * HOUR);
+    await poll(instead, later);
+    clock(ARR + HOUR);
+    await poll(flew, later);
+    await allSayItFlew(PLANE);
+  });
+
+  test("listed under a second number too, only its own gets the plane", async () => {
+    const echo = {
+      ...flew,
+      identification: { id: null, row: 4, number: { default: "UA162" }, callsign: "SKW162" },
+    };
+    clock(DEP - 9 * HOUR);
+    await poll(entry());
+    clock(ARR + HOUR);
+    await poll(echo, flew, later);
+    await allSayItFlew(PLANE);
+    const echoed = await bodyOf(createApp(db), `/check-flight/UA162/${DATE}`, UA);
+    expect(readableText(echoed.text)).not.toContain("had a Starlink plane");
+  });
+
+  test("come late from a flight it was due to be on still, it flew both", async () => {
+    const before = {
+      ...entry(),
+      identification: { id: null, row: 5, number: { default: "UA5777" }, callsign: "SKW5777" },
+      airport: {
+        origin: { code: { iata: "MSN", icao: "KMSN" } },
+        destination: { code: { iata: "IAH", icao: "KIAH" } },
+      },
+      time: {
+        scheduled: { departure: DEP - 2 * HOUR, arrival: DEP + HOUR },
+        estimated: { departure: null, arrival: null },
+        real: { departure: DEP - 2 * HOUR, arrival: DEP + HOUR / 2 },
+      },
+    };
+    clock(DEP - 9 * HOUR);
+    await poll(before);
+    clock(DEP + 4 * HOUR);
+    await poll(entry({ left: DEP + HOUR, landed: DEP + 3 * HOUR }), before, later);
+    clock(NEXT_DAY);
+    expect(await page()).toContain("had a Starlink plane");
+    expect(await summary()).toContain(`Starlink ✅ ${PLANE}`);
+    const other = `/check-flight/UA5777/${DATE}`;
+    expect(readableText((await bodyOf(createApp(db), other, UA)).text)).toContain(
+      "had a Starlink plane"
+    );
+  });
+
+  test("flown by a plane without, after a Starlink plane left and turned back", async () => {
+    withoutStarlink();
+    await poll(entry());
+    await pollOf(OTHER, other);
+    clock(DEP + 4 * HOUR);
+    await pollOf(OTHER, entry({ left: DEP + 2 * HOUR, landed: DEP + 3.5 * HOUR }), other);
+    clock(DEP + 5 * HOUR);
+    await poll(entry({ left: DEP + 60 }), later);
+    clock(NEXT_DAY);
+    expect(await page()).toContain("did not have a Starlink plane");
+    expect(await summary()).toBe("Flown: UA5591 · No Starlink (N746YX)");
+  });
+
+  test("fitted after it flew, it had none", async () => {
+    withoutStarlink();
+    clock(DEP - 2 * HOUR);
+    await pollOf(OTHER, other);
+    db.run("UPDATE starlink_planes SET verified_wifi = 'Starlink' WHERE TailNumber = ?", [OTHER]);
+    db.run(
+      "UPDATE united_fleet SET starlink_status = 'confirmed', verified_wifi = 'Starlink' WHERE tail_number = ?",
+      [OTHER]
+    );
+    clock(ARR + HOUR);
+    await pollOf(OTHER, flew, other);
+    clock(EVENING);
+    expect(await page()).not.toContain("had Starlink");
+    clock(NEXT_DAY);
+    expect(await page()).toContain("did not have a Starlink plane");
+    expect(await summary()).toBe("Flown: UA5591 · No Starlink (N746YX)");
+  });
+
+  test("with no read of its Wi-Fi from before it left, nothing is said of it", async () => {
+    clock(ARR + HOUR);
+    await pollOf(OTHER, flew, other);
+    clock(EVENING);
+    expect(await page()).not.toContain("had Starlink");
+    expect(db.query("SELECT 1 FROM flight_assignment_log WHERE dep_date = ?").all(DATE)).toEqual(
+      []
+    );
+  });
 });

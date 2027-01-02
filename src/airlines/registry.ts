@@ -7,6 +7,7 @@ import type { VerificationSource } from "../database/database";
 import type { RolloutStatus, StarlinkStatus } from "../types";
 import { airportCountry } from "../utils/airport-geo";
 import { isFreighterFamily, normalizeAircraftType } from "./aircraft-families";
+import { partnerBlock } from "./partner-numbers";
 import { alaska787Label, alaskaPhaseNote } from "./rollout-evidence";
 import { type StatedTypeMatch, sasA320neo, virginAtlanticA350 } from "./stated-type";
 
@@ -221,6 +222,12 @@ export interface RouteStatementRule extends StatementRuleBase {
   covers: (origin: string, destination: string) => boolean;
   /** Names `covers`, completing "we apply that only to …". */
   coversLabel: string;
+  /** The partner that flies the pair under the airline's numbers, where the
+   * airline flies none of its own there: the statement speaks for its planes. */
+  flownBy?: (origin: string, destination: string) => string | null;
+  /** Our own caution about aircraft that may fly the pair, as a sentence: a
+   * covered route's yes ends with it. */
+  cautionFor?: (origin: string, destination: string) => string | null;
 }
 
 /**
@@ -423,6 +430,9 @@ export interface AirlineConfig {
    * matching Air France); status is never written from this list. */
   programExclusions?: {
     families: readonly string[];
+    /** Regional operators that fly nothing but these types, by their code in
+     * the government's flight file (database/outside-operators.ts). */
+    operators?: ReadonlyArray<{ iata: string; name: string }>;
     note: string;
     source: string;
     reason?: ProgrammeExclusionReason;
@@ -473,6 +483,10 @@ export interface AirlineConfig {
     status: RolloutStatus;
     statusLabel: string;
     phaseNote: string;
+    /** The same story by aircraft type at a glance, for an airline whose
+     * phaseNote runs long: the hub's home shows these lines and folds the note
+     * under them. They never say more than the note does. */
+    phaseBrief?: readonly PhaseBriefLine[];
     /** Is the tracked roster the rollout's own denominator?
      *
      * False when the roster counts aircraft the programme deliberately excludes
@@ -528,10 +542,11 @@ const AIRLINE_DEFS = {
       {
         key: "express",
         label: "United Express",
-        flightNumberHint: "UA3000-6999",
+        // Partners' numbers start at UA6380 (partner-numbers.ts).
+        flightNumberHint: "UA3000-6379",
         match: (fn) => {
           const n = flightNum(fn);
-          return n >= 3000 && n <= 6999;
+          return n >= 3000 && n <= 6379;
         },
       },
       {
@@ -540,7 +555,7 @@ const AIRLINE_DEFS = {
         flightNumberHint: "UA1-2999",
         match: (fn) => {
           const n = flightNum(fn);
-          return Number.isFinite(n) && !(n >= 3000 && n <= 6999);
+          return Number.isFinite(n) && !(n >= 3000 && n <= 6379);
         },
       },
     ],
@@ -560,6 +575,7 @@ const AIRLINE_DEFS = {
     verifySite: "united.com",
     programExclusions: {
       families: ["ERJ-145"],
+      operators: [{ iata: "C5", name: "CommutAir" }],
       reason: "not_in_programme",
       note: "Not in the programme",
       // Two trade reports from March 2026, both in the reporter's own words,
@@ -599,7 +615,7 @@ const AIRLINE_DEFS = {
         "{{starlinkCount}} of {{totalAircraftCount}} United aircraft have Starlink. Check any United flight by number and date.",
       ogTitle: "United Starlink Tracker: Live Fleet Rollout",
       ogDescription:
-        "Starlink Wi-Fi on any United flight, any date: odds weeks ahead, a firm yes or no once a plane is assigned, and every equipped plane by tail number.",
+        "Starlink Wi-Fi on any United flight, any date: odds weeks ahead, an answer for the plane once it's assigned, and every equipped plane by tail number.",
       keywords: "united starlink tracker, united starlink wifi",
       accentColor: "#0ea5e9",
       accentColorDim: "#0284c7",
@@ -735,19 +751,20 @@ const AIRLINE_DEFS = {
       },
       {
         key: "horizon",
-        // Horizon- and SkyWest-operated E175s both fly AS2000-8999 — don't credit
-        // one operator in user-facing copy.
+        // Horizon flies the AS2000s and SkyWest the AS3000s: don't credit one
+        // operator in user-facing copy.
         label: "Regional E175",
-        flightNumberHint: "AS2000-8999",
+        flightNumberHint: "AS2000-2599 and AS3000-3499",
         // Phase complete (rollout.phaseNote): every E175 has Starlink. The
         // override keeps predictions right even before the type reconcile
         // settles a fresh roster's statuses.
         penetrationOverride: 1,
         families: ["E175"],
         // AS9xxx are charters/positioning on mixed 737/HA metal, not E175s.
+        // The blocks partners fly are in partner-numbers.ts, with its sources.
         match: (fn) => {
           const n = flightNum(fn);
-          return n >= 2000 && n <= 8999;
+          return n >= 2000 && n <= 8999 && !partnerBlock("AS", n);
         },
       },
     ],
@@ -858,6 +875,9 @@ const AIRLINE_DEFS = {
       // table and the held-back list below, which this literal precedes.
       get phaseNote() {
         return qatarPhaseNote();
+      },
+      get phaseBrief() {
+        return qatarPhaseBrief();
       },
       // Roster counts ~277 including narrowbodies and freighters the programme
       // excludes; the in-scope widebody fleet is roughly half that.
@@ -1024,6 +1044,23 @@ const AIRLINE_DEFS = {
         return (a === "IE" && farSide(b)) || (b === "IE" && farSide(a));
       },
       coversLabel: "flights between Ireland and North America",
+      // Aer Lingus sells American's Dublin to Dallas and Charlotte (EI7113,
+      // EI7115) and, by the published schedules of December 26, 2026, flies
+      // neither itself.
+      flownBy: (o, d) => {
+        const far = airportCountry(o) === "IE" ? d : airportCountry(d) === "IE" ? o : null;
+        return far === "DFW" || far === "CLT" ? "American Airlines" : null;
+      },
+      // Its two A330-200s. A report of October 24, 2026 had them as the last
+      // of its A330s still to get Starlink, and nothing held since says that
+      // they did: unknown, not a no. These are the three routes that
+      // AeroLOPA's page for the type listed with data of December 21, 2026.
+      // The schedule calls those flights A330-300s, so the words can't send a
+      // reader to the type on their booking.
+      cautionFor: (o, d) =>
+        [o, d].some((code) => ["SFO", "LAX", "ORD"].includes(code))
+          ? "We haven't confirmed Starlink on two of Aer Lingus's Airbus A330s, EI-DAA and EI-DUO, which may fly this route"
+          : null,
       // The last day of the winter 2026-27 schedule season, the one the
       // statement was made in. The summer schedule (from March 28, 2027) can
       // bring routes and leased aircraft the statement never saw. Read again
@@ -1092,13 +1129,13 @@ const AIRLINE_DEFS = {
       // Same page: "While it lands across more of our planes, availability
       // may vary depending on your aircraft and route."
       beyond:
-        "Of its other aircraft the page says that more get Starlink over time until rollout completes in 2027, and that availability may vary depending on your aircraft and route",
+        "Of its other aircraft the page says that more get Starlink over time until rollout completes in 2027, and that availability may vary depending on your aircraft and route. Its Boeing 787 page, checked Dec 30, 2026, says that installs on its 787s began in November 2026 and that some 787 flights already have Starlink",
       typeName: "an A350",
       matchType: virginAtlanticA350,
       caution: "The same page says that availability may vary depending on your aircraft and route",
       // Our own choice, as for Aer Lingus: the page is undated and promises
       // change ("more aircraft … over time"), so it is read again before the
-      // summer schedule (from March 28, 2027). Read again on Dec 18, 2026:
+      // summer schedule (from March 28, 2027). Read again on Dec 30, 2026:
       // the same sentence. `asOf` keeps the first reading: moving it would
       // drop flights between the two reads, and the season is the same.
       validThrough: "2027-03-27",
@@ -1334,6 +1371,17 @@ export function withOperatingPartners(codes: readonly AirlineCode[]): readonly A
   return [...new Set(codes.flatMap((c) => [c, ...(AIRLINES[c]?.operatingPartners ?? [])]))];
 }
 
+/** The numbers another airline sells this airline's own flights under: with the
+ * HA code retired, Hawaiian's are Alaska's AS800-999 and AS1000-1299. Null for
+ * an airline that sells its own. No other number of the seller's belongs here. */
+export function soldUnder(
+  code: AirlineCode
+): { seller: AirlineConfig; bands: readonly SubfleetDef[] } | null {
+  const seller = Object.values(AIRLINES).find((a) => a.operatingPartners?.includes(code));
+  const bands = seller?.subfleets.filter((sf) => sf.flownBy === code || sf.routeScoped) ?? [];
+  return seller && bands.length > 0 ? { seller, bands } : null;
+}
+
 // ── Canonical type→Starlink program state ────────────────────────────────────
 // One phase table per type-deterministic airline, keyed by the families that
 // normalizeAircraftType (the single free-text matcher) produces. Keyspace
@@ -1390,7 +1438,7 @@ const EX_CATHAY: HeldBackTail = {
   evidence: "passenger_reports",
   asOf: "2026-07-15",
   reason:
-    "Second-hand from Cathay Pacific. Qatar called 54 777s the whole 777 programme (The Peninsula, 2025-07-10) while flying 64; passengers on the ex-Cathay aircraft report paid Wi-Fi and no Starlink (One Mile at a Time reader comments, 2026-01-07 to 2026-07-15).",
+    "Second-hand from Cathay Pacific. Qatar called 54 Boeing 777s the whole 777 programme (The Peninsula, 2025-07-10) while flying 64; passengers on the ex-Cathay aircraft report paid Wi-Fi and no Starlink (One Mile at a Time reader comments, 2026-01-07 to 2026-07-15).",
 };
 const EX_VIRGIN_AUSTRALIA: HeldBackTail = {
   equipment: "77W",
@@ -1451,6 +1499,8 @@ export interface QatarProgrammeState {
   installing: string[];
   /** Types with a report and no word from Qatar. */
   unconfirmed: string[];
+  /** Passenger types outside the announced programme. */
+  outside: string[];
   held: number;
   /** What sets the held-back aircraft apart: "second-hand or leased". */
   heldGroups: string;
@@ -1480,6 +1530,10 @@ export function qatarProgrammeState(
       .map(name),
     unconfirmed: Object.keys(phases)
       .filter((f) => phases[f] === "unconfirmed")
+      .map(name),
+    // B777F and B747F are the freighters.
+    outside: Object.keys(phases)
+      .filter((f) => phases[f] === "negative" && !f.endsWith("F"))
       .map(name),
     held: counted.length,
     heldGroups: [...new Set(counted.map((h) => h.group))].join(" or "),
@@ -1536,7 +1590,29 @@ export function qatarPhaseNote(state: QatarProgrammeState = qatarProgrammeState(
     state.unconfirmed.length > 0
       ? ` The new A321neo (A321LR) isn't confirmed: ${QATAR_A321_REPORT}.`
       : "";
-  return `${parts.join("; ")}.${unconfirmed} The A380, A330, A320, 737 and freighters are not in the announced programme.`;
+  return `${parts.join("; ")}.${unconfirmed} The ${state.outside.join(", ")} and freighters are not in the announced programme.`;
+}
+
+/** One line of a rollout at a glance: "Most", "777, 787-8". */
+export interface PhaseBriefLine {
+  label: string;
+  types: string;
+}
+
+/** qatarPhaseNote at a glance, from the same state. A type is a plain yes only
+ * while none of its aircraft is held back ("Yes: most 777s" was read as yes).
+ * Qatar's own count takes in 787-9s, so that type isn't put with the A321neo,
+ * which only a report speaks for ("Maybe, unconfirmed" was read as none known). */
+export function qatarPhaseBrief(
+  state: QatarProgrammeState = qatarProgrammeState()
+): PhaseBriefLine[] {
+  return [
+    { label: "Yes", types: state.done.join(", ") },
+    { label: "Most", types: state.doneExcept.map((t) => t.name).join(", ") },
+    { label: "Some confirmed", types: state.installing.join(", ") },
+    { label: "Maybe", types: state.unconfirmed.length > 0 ? "A321neo" : "" },
+    { label: "No plan announced", types: state.outside.join(", ") },
+  ].filter((line) => line.types !== "");
 }
 
 /** Aircraft of an airline's finished types that its type rule doesn't settle. */

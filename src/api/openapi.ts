@@ -67,7 +67,49 @@ const obj = (
 const UNIX = "Unix time, seconds";
 
 const PART_LEGS =
-  "Set beside a `hasStarlink` of `true` or `false` that is not the answer for every leg the number flies, or may fly, that day: every leg we know of, in the order they fly. The answer is for the legs marked the same. Absent on an answer for the whole flight.";
+  "Set beside a `hasStarlink` of `true` or `false` that is not the answer for every leg the number flies, or may fly, that day: every leg we know of, in the order they fly. The answer is for the legs marked the same. Also set where every leg is `false` and `not_confirmed` names the aircraft of only some. Absent on an answer for the whole flight.";
+
+const SCHEDULE_READ_AT = (): Schema =>
+  int(
+    "Unix seconds: when we last read the schedule behind a `hasStarlink` of `true` or `false`, set only where that is half a day ago or more. The aircraft may have been swapped since. Absent otherwise."
+  );
+
+const NOT_CONFIRMED = (): Schema =>
+  arr(
+    obj(
+      {
+        tail_number: str(),
+        last_read_at: orNull(int("Unix seconds: our newest check of it, whatever that read.")),
+        note: str("What the sheet lists and what our check read, in a sentence."),
+      },
+      ["tail_number", "last_read_at", "note"]
+    ),
+    "The aircraft in the answer, on any of its legs, that a community sheet lists with Starlink, or as fitted and awaiting verification, and our own checks don't confirm. `hasStarlink` stays `false` for them: don't count on Starlink there. Absent when there are none."
+  );
+
+const ODDS_FLIGHTS =
+  "Departures the odds rest on: past ones, and on a route the flight number has just got also those still to leave with an aircraft assigned.";
+
+/** Beside n_observations, on a route the number got with a move of many of them. */
+const NEW_ROUTE = () => ({
+  n_planned: int("Those of the departures counted that are still to leave. Absent for none."),
+  new_route_since: str(
+    "`YYYY-MM-DD`: the day the airline moved many flight numbers to other routes, where the odds are for one this number got with it and rest on its flights since then alone. Absent otherwise."
+  ),
+});
+
+const LAST_SEEN = (): Schema =>
+  orNull({
+    type: "string",
+    format: "date",
+    description:
+      "Set beside a `probability` of 1 by aircraft type, for a flight number we have no recent record of: the day we last saw it fly (UTC), or `null` where we never have. The share is of the aircraft that would fly it, not the chance that it flies. Absent otherwise.",
+  });
+
+const PARTNER_NOTE = (): Schema =>
+  str(
+    "Set beside odds for a flight number that a partner airline may fly too: the odds are only for the airline's own aircraft. One or more sentences to show with the odds. Absent otherwise."
+  );
 
 const SCHEMAS: Record<string, Schema> = {
   Error: obj(
@@ -110,6 +152,13 @@ const SCHEMAS: Record<string, Schema> = {
         ref("OtherLeg"),
         "Other legs of the number that we hold assignments for. Not a complete itinerary."
       ),
+      not_seen_since: str(
+        "YYYY-MM-DD, the day we last saw the number fly the leg asked for. Present only beside odds, where that is at least two weeks ago, or before the airline last moved many numbers to other routes, and the number flies other routes now. The odds are then not about this leg."
+      ),
+      flies_now: arr(
+        obj({ origin: str(), destination: str() }, ["origin", "destination"]),
+        "Beside `not_seen_since`: the routes our latest records have the number on, flown in the past week or, shortly before the airline moves many numbers, planned from then."
+      ),
     },
     ["origin", "destination", "match", "otherLegs"],
     "Present only when `origin` or `destination` was sent."
@@ -138,7 +187,7 @@ const SCHEMAS: Record<string, Schema> = {
       probability: num(
         "0 to 1: the leg's own odds if it flies, where its aircraft is not known yet."
       ),
-      n_observations: int("Past departures those odds rest on."),
+      n_observations: int(ODDS_FLIGHTS),
     },
     ["origin", "destination", "scheduled", "departure_time", "tail_number", "hasStarlink"]
   ),
@@ -206,13 +255,13 @@ const SCHEMAS: Record<string, Schema> = {
     {
       hasStarlink: orNull(
         bool(
-          "`true`: a Starlink-equipped aircraft is assigned. `false`: the aircraft assigned is one we know has no Starlink. `null`: no assignment yet, so no yes or no; read `prediction` and `message`."
+          "`true`: a Starlink-equipped aircraft is assigned. `false`: the aircraft assigned is one we know has no Starlink. `null`: we can't say yes or no, so don't read it as a no; see `message` and, where there is one, `prediction`."
         )
       ),
       airline: str("The airline the number was read as. Hub host only."),
       confidence: orNull(
         str(
-          "What the answer rests on: `verified` for an aircraft our own checks read, or another word such as `likely`, `type`, `statement` or `predicted`. Absent beside `method` on a no from a live lookup. The model's own grade is in `prediction.confidence`."
+          "What the answer rests on: `verified` for an aircraft our own checks read, `type` for an answer by aircraft type, `likely` for an aircraft that is only listed with Starlink, or another word such as `statement` or `predicted`. Absent beside `method` on a no from a live lookup. The model's own grade is in `prediction.confidence`."
         )
       ),
       prediction: obj(
@@ -221,25 +270,57 @@ const SCHEMAS: Record<string, Schema> = {
           confidence: str(
             "The model's grade: `high`, `medium` or `low`. Also `low` for a near date whose live lookup was refused or failed; `message` then says so."
           ),
-          n_observations: int("Past departures the odds rest on."),
+          n_observations: int(ODDS_FLIGHTS),
           n_recent_observations: int(),
+          ...NEW_ROUTE(),
         },
         ["probability"],
-        "Odds from the flight's history, when no aircraft is assigned yet."
+        "Odds from the flight's history or its aircraft types, where there is no yes or no."
       ),
+      last_seen: LAST_SEEN(),
+      partner_note: PARTNER_NOTE(),
       message: str("The answer in one or two sentences."),
-      method: str("`fr24_tail_lookup` when the aircraft came from a live lookup."),
+      method: str(
+        "`fr24_tail_lookup` when a lookup named the aircraft: a live one or, on the hub or beside `read_back`, an earlier one."
+      ),
+      read_back: obj(
+        { seen_at: int(UNIX), lookup: str("`busy` or `failed`") },
+        ["seen_at", "lookup"],
+        "Set when the live lookup was refused by our own limits (`busy`) or failed, and the answer is from the last one that worked: when that one saw the aircraft on the flight. Absent otherwise."
+      ),
       first_read: obj(
         {},
         [],
         "Set when the aircraft is counted on a single Starlink reading so far."
       ),
       shop_exit: obj({}, [], "Set when the count rests on the aircraft leaving a fit shop."),
+      listing: obj(
+        { tail_number: str(), listed_at: orNull(int("Unix seconds.")), note: str() },
+        ["tail_number", "listed_at", "note"],
+        "Set when the yes rests on the community fleet sheet listing the aircraft with Starlink, unverified by our own checks: it probably has it. `listed_at` is since when the sheet has listed it."
+      ),
       airline_count: obj({}, [], "The airline's own published count behind the odds."),
       fallback: obj({}, [], "The legs a live lookup found, none of them on Starlink."),
       sameDayAlternatives: arr(
-        obj({}),
-        "Other flights on the same route that day with a Starlink aircraft, beside a no."
+        obj(
+          {
+            flight_number: str(),
+            departure_time: int(UNIX),
+            tail_number: str(),
+            aircraft_type: orNull(str()),
+            probably: bool(
+              "`true` where the aircraft is listed with Starlink and our own checks haven't verified it: it probably has it. Absent otherwise."
+            ),
+            likely: bool(
+              "`true` where our list alone counts the aircraft and no check can confirm it: it likely has it. Absent otherwise."
+            ),
+            planned: bool(
+              "`true` beside `likely` where the flight is far enough ahead that such planes are often swapped: a Starlink aircraft is planned, not certain. Absent otherwise."
+            ),
+          },
+          ["flight_number", "departure_time", "tail_number", "aircraft_type"]
+        ),
+        "Other flights on the same route that day with a Starlink aircraft, beside a no: up to three that haven't left, those nearest in time to the flight asked about, in order of departure."
       ),
       cancelled: bool(
         "`true`: the flight, or the leg asked for, is listed as cancelled that date; no aircraft and no odds apply. Absent otherwise."
@@ -269,6 +350,8 @@ const SCHEMAS: Record<string, Schema> = {
       ),
       leg: ref("Leg"),
       legs: arr(ref("DayLeg"), PART_LEGS),
+      not_confirmed: NOT_CONFIRMED(),
+      schedule_read_at: SCHEDULE_READ_AT(),
       flights: arr(
         ref("CheckFlightFlight"),
         "Starlink-equipped aircraft assigned to the flight; empty when there is none, or none yet."
@@ -304,13 +387,16 @@ const SCHEMAS: Record<string, Schema> = {
       ),
       airline: str("Display name of the airline detected from the flight number."),
       confidence: str(
-        "`verified`, a model grade (`high`, `medium`, `low`), `type` for an answer by aircraft type, or another word naming what the answer rests on."
+        "`verified`, a model grade (`high`, `medium`, `low`), `type` for an answer by aircraft type, `likely` for an aircraft that is only listed with Starlink, or another word naming what the answer rests on."
       ),
       probability: num("0 to 1, when the answer is odds rather than an assignment."),
+      last_seen: LAST_SEEN(),
+      partner_note: PARTNER_NOTE(),
       basis: str(
         "What an answer by type or odds rests on, such as `schedule` or `history` for Qatar Airways, or `airline_statement` for a Virgin Australia number Qatar Airways flies."
       ),
       n_recent_observations: int(),
+      ...NEW_ROUTE(),
       reason: str("The answer in one sentence, or one for each leg beside `legs`."),
       cancelled: bool(
         "`true`: the flight, or the leg asked for, is listed as cancelled that date; no aircraft and no odds apply. Absent otherwise."
@@ -335,6 +421,8 @@ const SCHEMAS: Record<string, Schema> = {
       ),
       leg: ref("Leg"),
       legs: arr(ref("DayLeg"), PART_LEGS),
+      not_confirmed: NOT_CONFIRMED(),
+      schedule_read_at: SCHEDULE_READ_AT(),
       flights: arr(ref("AnyFlightLeg")),
       flight_number_note: str("Which number is sold today, for a retired flight-number code."),
     },
@@ -344,10 +432,13 @@ const SCHEMAS: Record<string, Schema> = {
     {
       flight_number: str(),
       probability: num("0 to 1"),
+      last_seen: LAST_SEEN(),
+      partner_note: PARTNER_NOTE(),
       confidence: str(),
       method: str("What the odds rest on."),
-      n_observations: int(),
+      n_observations: int(ODDS_FLIGHTS),
       n_recent_observations: int(),
+      ...NEW_ROUTE(),
       message: str("Set where the airline is answered by aircraft type."),
       page: orNull(
         str(
@@ -364,11 +455,15 @@ const SCHEMAS: Record<string, Schema> = {
       probability: num("0 to 1"),
       confidence: str(),
       method: str(),
-      n_observations: int(),
+      n_observations: int(ODDS_FLIGHTS),
+      ...NEW_ROUTE(),
       duration_hours: orNull(num()),
       confirmed: bool("From an aircraft already assigned, not from history."),
       typical_departure: str("Usual local departure, such as `8:15 AM`."),
       typical_arrival: str(),
+      arrival_day_offset: int(
+        "Days from the local date the leg leaves on to the one it lands on, such as 1 for a night flight. Absent when they are the same date."
+      ),
       date: str("Local date the leg flies on, given a searched date."),
       seen_on_date: bool(
         "True: an aircraft is down to fly it on `date`, and the times are that day's. False: the Starlink aircraft's schedule is in for the hours it leaves in and none is down to fly it: it may fly on another aircraft or not at all. Absent undated and while those hours aren't in."
@@ -392,9 +487,7 @@ const SCHEMAS: Record<string, Schema> = {
       expected_starlink_hours: orNull(
         num("Each leg's hours by its odds; none for a leg on a plane known to have no Starlink.")
       ),
-      coverage_ratio: orNull(
-        num("Expected Starlink hours over total flight hours: the ranking measure.")
-      ),
+      coverage_ratio: orNull(num("Expected Starlink hours over total flight hours.")),
       schedule: { type: "string", enum: ["same_day", "unknown"] },
       connection_minutes: arr(orNull(int())),
       elapsed_hours: orNull(num()),
@@ -416,7 +509,7 @@ const SCHEMAS: Record<string, Schema> = {
       destination: str(),
       itineraries: arr(
         ref("Itinerary"),
-        "The nonstop first when its Starlink odds are 30% or more, then connections by coverage ratio less a little per stop and per hour of the trip: up to 12 in all, then up to 3 with Starlink odds on one leg only (`coverage` `partial`). A leg with no connecting flight on record has the flight number `(any)` and is offered only when nothing else is."
+        "The nonstop first when our current schedule has a Starlink aircraft on it and its odds are 30% or more, then connections by coverage ratio less a little per stop and per hour of the trip: up to 12 in all, then up to 3 with Starlink odds on one leg only (`coverage` `partial`). A leg with no connecting flight on record has the flight number `(any)` and is offered only when nothing else is."
       ),
       baseline: orNull(
         obj(
@@ -426,17 +519,26 @@ const SCHEMAS: Record<string, Schema> = {
             probability: num(),
             n_observations: int(),
             duration_hours: num(),
+            starlink_unseen: bool(
+              "Only true: a nonstop is on record, and in the past week we saw none of the airline's Starlink aircraft on the pair, either way. `probability` and `expected_starlink_hours` are then the mainline fleet's share, not odds of this nonstop. Aircraft without Starlink may still fly it."
+            ),
             expected_starlink_hours: num("0 on a plane known to have no Starlink."),
             departed: bool(
               "Only true, on a search for today: every nonstop on record was due to leave by now."
             ),
           },
           ["route", "probability", "duration_hours"],
-          "The nonstop every connection is measured against."
+          "The best nonstop, which connections are measured against. Where we saw none in the past week, `flight_number` is null and the odds are the mainline fleet's share."
         )
       ),
       message: str(
         "Why nothing is offered, or the answer in words for an airline without a flight-history model."
+      ),
+      date_note: str(
+        "Set where the date asked is not used, as it is too far ahead, over or unreadable: why, in a sentence. The plan is then for flights around now."
+      ),
+      moved_note: str(
+        "Set where the airline has moved many of its flight numbers to other routes by the date asked, and a flight of the plan, or a nonstop on the pair, is known on its route only from before that: a sentence that says so. Our records show such a day about two days ahead."
       ),
       page: orNull(str("This host's route planner, searching the same trip.")),
     },
@@ -447,15 +549,24 @@ const SCHEMAS: Record<string, Schema> = {
       flight_number: str(),
       typical_departure: orNull(str("Local clock time at the origin, such as `8:15 AM`.")),
       departure_label: orNull(str()),
+      arrival_label: str(
+        "When it lands, on the destination's clock, such as `lands 8:40 PM` or `lands 6:10 AM the next day`. Absent when not on record."
+      ),
       weekdays: arr(str()),
       departures_logged: int(),
       established: bool(),
       not_seen_since: orNull(
-        str("The local date the number last flew this leg, when it no longer does; else null.")
+        str(
+          "The local date the number last flew this leg, when it no longer does by the board's date, or may only be pausing; else null."
+        )
+      ),
+      on_another_route_since: str(
+        "Beside `not_seen_since`: the day the airline moved the number to another route, which can be ahead. Absent where it didn't."
       ),
       operates_on_date: orNull(bool()),
       probability: orNull(num("0 to 1")),
-      n_observations: orNull(int()),
+      n_observations: orNull(int(ODDS_FLIGHTS)),
+      ...NEW_ROUTE(),
       confidence: orNull(str()),
       basis: { type: "string", enum: ["flight_history", "aircraft_type"] },
       enough_history: bool(),
@@ -474,7 +585,13 @@ const SCHEMAS: Record<string, Schema> = {
             aircraft_type: orNull(str()),
             aircraft_name: orNull(str("`aircraft_type` as the board names it, such as `CRJ450`.")),
             starlink: str(),
+            unconfirmed: bool(
+              "Only true: a community sheet lists the aircraft with Starlink, or as fitted and awaiting verification, and our own checks don't confirm it. Absent otherwise."
+            ),
             past: bool(),
+            schedule_read_at: int(
+              "Unix seconds: when we last read this aircraft down for the flight, set only where that is half a day ago or more. It may have been swapped since. Absent otherwise."
+            ),
             label: str(),
           },
           ["date", "departure_time", "tail_number", "starlink", "past"]
@@ -520,6 +637,9 @@ const SCHEMAS: Record<string, Schema> = {
         ["text", "name", "href"],
         "Beside odds that rest mostly on other planes than one the airline flies on this route by the asked day; absent otherwise."
       ),
+      starlink_unseen: bool(
+        "Only true, with no flights: none of the airline's Starlink aircraft was seen on the pair in the past week, either way. Aircraft without Starlink may still fly it."
+      ),
       page: orNull(str("This host's route page for the pair, on the date asked.")),
     },
     ["origin", "destination", "airline", "date", "nonstop", "flights", "note"]
@@ -535,21 +655,35 @@ const SCHEMAS: Record<string, Schema> = {
             name: str(),
             shortName: str(),
             canonicalHost: str("That airline's tracker."),
-            routePlannerBase: orNull(str()),
+            routePlannerBase: orNull(
+              str("That tracker's route planner, where it has one that plans connections.")
+            ),
             kind: {
               type: "string",
               enum: ["type_rule", "observed_single", "observed_mixed", "no_data"],
             },
-            probability: num("0 to 1; -1 with `no_data`."),
-            lo: num(),
-            hi: num(),
-            breakdown: arr(obj({})),
+            probability: num(
+              "0 to 1; -1 with `no_data`. With `lo` and `hi`, the middle of the two, which no flight has."
+            ),
+            lo: num("The lowest share in `breakdown`."),
+            hi: num("The highest share in `breakdown`."),
+            breakdown: arr(
+              obj({}),
+              "The kinds of aircraft seen on the pair, or that may fly it, each with the share of its whole fleet that has Starlink, not of this route's flights."
+            ),
+            flightsAverage: num(
+              "0 to 1: the average Starlink odds of the airline's regular flights from origin to destination, each weighted by the weekdays it flies. Absent with `type_rule` and `no_data`, and where we know no regular flight."
+            ),
+            flightsSummary: str("`flightsAverage` in a sentence; absent with it."),
             reason: str(),
+            starlinkUnseen: bool(
+              "Only true, with `no_data`: the pair has nonstops on record, and none of the airline's Starlink aircraft was seen on it in the past week. `reason` says so."
+            ),
             page: orNull(str("The pair's route page on that airline's own site.")),
           },
           ["airline", "name", "kind", "probability", "reason"]
         ),
-        "Best odds first; empty when no airline has data on the pair."
+        "Best first, by `flightsAverage`, or `probability` where it is absent; empty when no airline has data on the pair."
       ),
       flights_page: orNull(str("The pair's flight-by-flight page on the hub, where one serves.")),
       page: orNull(
@@ -609,6 +743,11 @@ const SCHEMAS: Record<string, Schema> = {
               [],
               "The airline's own published count, where it counts more than the aircraft we name."
             ),
+            airlineOperatedCount: obj(
+              {},
+              [],
+              "The same published count over only the aircraft the airline operates itself, the ones `installed` and `total` count, where it counts more of them."
+            ),
           },
           ["code", "name", "installed", "total", "percentage", "families"]
         )
@@ -619,14 +758,18 @@ const SCHEMAS: Record<string, Schema> = {
   ),
   FleetData: obj(
     {
-      totalCount: int("Fleet size behind the headline percentage."),
+      totalCount: int("Fleet size, as we count it."),
       starlinkPlanes: arr(
         obj(
           {
             TailNumber: str(),
             Aircraft: orNull(str("Null for a newly found aircraft whose type we don't hold yet.")),
             WiFi: str(),
-            DateFound: orNull(str("Day the aircraft was found with Starlink.")),
+            DateFound: orNull(
+              str(
+                "Day the aircraft joined this tracker's list; its antenna can have gone on before or after it."
+              )
+            ),
             OperatedBy: str(),
             fleet: str(),
           },
@@ -634,13 +777,26 @@ const SCHEMAS: Record<string, Schema> = {
         ),
         "The Starlink aircraft we count."
       ),
-      lastUpdated: orNull(str()),
+      lastUpdated: orNull(
+        str(
+          "Held at the last good read of any source that has stopped answering us; on the hub, the latest of its airlines' dates."
+        )
+      ),
+      countedAt: orNull(
+        str(
+          "The date of the counts: the newest day a source that decides them was read, or, once United's list has stood still for over a week, the last day it grew. On the hub, the latest of its airlines' dates."
+        )
+      ),
       fleetStats: orNull(
         obj(
           {},
           [],
           "Per subfleet: `total`, `starlink`, `unverified`, `percentage`. Null on the hub."
         )
+      ),
+      unverifiedTails: arr(
+        str(),
+        "Tails in `starlinkPlanes` that are only listed with Starlink: our own checks of the airline's site have not verified them, so they probably have it."
       ),
       flightsByTail: {
         type: "object",
@@ -674,8 +830,8 @@ const SCHEMAS: Record<string, Schema> = {
 interface Op {
   path: string;
   operationId: string;
-  summary: string;
-  description: string;
+  summary: string | ((cfg: AirlineConfig | null) => string);
+  description: string | ((cfg: AirlineConfig | null) => string);
   /** Whether this host answers the path at all (else a 404 for every query). */
   on: (site: SiteConfig) => boolean;
   parameters: (cfg: AirlineConfig | null) => Schema[];
@@ -764,7 +920,7 @@ const OPS: Op[] = [
     operationId: "checkFlight",
     summary: "Does this flight have Starlink on this date?",
     description:
-      "One flight on one date. Answers from the aircraft assigned to it once one is known, else from the flight's history. Its keys only ever grow: a browser extension reads them.",
+      "One flight on one date. Answers from the aircraft assigned to it once one is known, else from the flight's history or its aircraft types. Its keys only ever grow: a browser extension reads them.",
     on: () => true,
     parameters: (cfg) => [
       flightNumberParam(cfg),
@@ -797,7 +953,7 @@ const OPS: Op[] = [
     operationId: "predictFlight",
     summary: "Starlink odds for a flight number, before an aircraft is assigned",
     description:
-      "The share of the flight's past departures that flew a Starlink aircraft, weighted toward recent ones. An airline without a flight-history model answers by aircraft type, in `message`. Takes no date.",
+      "Odds from the aircraft that have lately flown the number, by whether each has Starlink now, and from the fleet they are drawn from. An airline without a flight-history model answers in words, in `message`, with `probability` where there is a figure. Takes no date.",
     on: () => true,
     parameters: (cfg) => [flightNumberParam(cfg)],
     answer: () => "FlightPrediction",
@@ -806,9 +962,15 @@ const OPS: Op[] = [
   {
     path: "/api/plan-route",
     operationId: "planRoute",
-    summary: "Itineraries between two airports, ranked by Starlink coverage",
-    description:
-      "The nonstop first when its Starlink odds are 30% or more, then connections ranked by the expected share of flying time on Starlink, less a little for each stop and hour of the trip. Times are each flight's usual ones from its history, or the searched day's where it is on record: confirm them with the airline before booking.",
+    // Trips are planned on the flight-history model (planRouteAnswer).
+    summary: (cfg) =>
+      cfg?.flightHistoryModel
+        ? "Itineraries between two airports, ranked by Starlink coverage"
+        : "Starlink odds between two airports, in words",
+    description: (cfg) =>
+      cfg?.flightHistoryModel
+        ? "The nonstop first when our current schedule has a Starlink aircraft on it and its odds are 30% or more, then connections ranked by the expected share of flying time on Starlink, less a little for each stop and hour of the trip. Times are each flight's usual ones from its history, or the searched day's where it is on record: confirm them with the airline before booking."
+        : "Answers in words, in `message`: `itineraries` is always empty for this airline.",
     on: (site) => !isHub(site),
     parameters: () => [
       ...pairParams("Departure"),
@@ -818,12 +980,11 @@ const OPS: Op[] = [
         "Travel date, YYYY-MM-DD: lets aircraft already assigned that day count.",
         { type: "string", format: "date" }
       ),
-      query(
-        "max_stops",
-        false,
-        "Most connections, 0 to 3. Default 2; anything else is the default.",
-        { type: "integer", minimum: 0, maximum: 3 }
-      ),
+      query("max_stops", false, "Most connections, 0 to 3. Default 2; more than 3 counts as 3.", {
+        type: "integer",
+        minimum: 0,
+        maximum: 3,
+      }),
     ],
     answer: () => "PlanRouteAnswer",
     errors: [400],
@@ -831,7 +992,7 @@ const OPS: Op[] = [
   {
     path: "/api/route-flights",
     operationId: "routeFlights",
-    summary: "Every nonstop on an airport pair, with its Starlink odds",
+    summary: "The nonstops we have seen on an airport pair, with their Starlink odds",
     description:
       "Each flight number seen flying the pair: usual departure time, weekdays, aircraft types, odds, and the assigned aircraft where one is known.",
     on: (site) => !isHub(site) && site.features.routePlannerPage,
@@ -854,7 +1015,7 @@ const OPS: Op[] = [
     path: "/api/compare-route",
     operationId: "compareRoute",
     summary: "Starlink odds per airline on one nonstop route",
-    description: `The odds of each of ${hubAirlines("public")} on the pair, best first.`,
+    description: `The odds of each of ${hubAirlines("public")} on the pair, best first: by the average odds of its regular flights there, where we know any.`,
     on: isHub,
     parameters: () => pairParams("Departure"),
     answer: () => "CompareRouteAnswer",
@@ -864,7 +1025,7 @@ const OPS: Op[] = [
     path: "/api/routes",
     operationId: "listRoutes",
     summary: "Routes flown by Starlink aircraft in the current schedule window",
-    description: "Departures on Starlink-equipped aircraft, by route.",
+    description: "Departures on Starlink-equipped aircraft, for the routes with the most of them.",
     on: (site) => site.features.routesPage,
     parameters: () => [],
     answer: () => "RoutesAnswer",
@@ -875,7 +1036,7 @@ const OPS: Op[] = [
     path: "/api/fleet-summary",
     operationId: "fleetSummary",
     summary: "Starlink installs and fleet totals, per airline and aircraft family",
-    description: "The counts every tracker page prints, for every tracked airline.",
+    description: `The counts our pages print, for ${hubAirlines("public")}.`,
     on: () => true,
     parameters: () => [],
     answer: () => "FleetSummary",
@@ -887,7 +1048,7 @@ const OPS: Op[] = [
     operationId: "fleetData",
     summary: "Every Starlink aircraft this site counts, with its upcoming flights",
     description:
-      "The equipped aircraft, the fleet totals behind the headline percentage, and each aircraft's upcoming flights. Read `lastUpdated` with the counts.",
+      "The equipped aircraft, the fleet totals, and each aircraft's upcoming flights. Read `countedAt` with the counts.",
     on: () => true,
     parameters: () => [],
     answer: () => "FleetData",
@@ -896,16 +1057,18 @@ const OPS: Op[] = [
 ];
 
 const ERROR_WORDS: Record<number, string> = {
-  400: "A required parameter is missing or malformed.",
+  400: "A parameter is missing or can't be used.",
   404: "An airline this host does not answer.",
 };
 
 function operation(op: Op, site: SiteConfig): Schema {
   const cfg = airlineOf(site);
+  const words = (w: Op["summary"]) => (typeof w === "string" ? w : w(cfg));
+  const description = words(op.description);
   return {
     operationId: op.operationId,
-    summary: op.summary,
-    description: op.cache ? `${op.description} Cached for ${op.cache}.` : op.description,
+    summary: words(op.summary),
+    description: op.cache ? `${description} Cached for ${op.cache}.` : description,
     ...(op.parameters(cfg).length ? { parameters: op.parameters(cfg) } : {}),
     responses: {
       200: {

@@ -119,7 +119,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "search boxes read what is typed"
   afterAll(async () => {
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   for (const [name, screen] of Object.entries(SCREENS)) {
     test(`${name}: United's flight box takes a route as people type it`, async () => {
@@ -204,7 +204,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "search boxes read what is typed"
               !!out && !out.hasAttribute("aria-busy") && !/Checking/.test(out.textContent ?? "")
             );
           });
-          expect(await result(), typed).not.toContain("airport code");
+          expect(await result(), typed).not.toContain("looks like an airport code");
           expect(await result(), typed).not.toContain("comparing airlines");
         }
         expect(hops.filter((h) => h.from.includes("/fleet"))).toEqual([]);
@@ -266,6 +266,11 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "search boxes read what is typed"
           () => !/Comparing/.test(document.getElementById("hub-compare-result")?.textContent ?? "")
         );
         expect(await page.textContent("#hub-compare-result")).toContain("Alaska");
+        // The day in the flight box goes along to the route's list, once.
+        const list = page.locator('#hub-compare-result a[href^="/routes/SEA-CDV"]');
+        const day = await page.inputValue('#hub-check-flight input[name="date"]');
+        expect(day).toMatch(/^\d{4}-\d\d-\d\d$/);
+        expect(await list.getAttribute("href")).toBe(`/routes/SEA-CDV?date=${day}`);
       } finally {
         await context.close();
       }

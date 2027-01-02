@@ -18,8 +18,7 @@ const isoDay = (day: number) => new Date(day * DAY_SEC * 1000).toISOString().sli
 
 /**
  * The replay's days for the hangar's lit squares: each equipped tail on the
- * day it was first listed (the listing date the rollout outlook reads as an
- * install date), from the first such day to today. A tail with no listing
+ * day it joined the list, from the first such day to today. A tail with no listing
  * day lights on the last frame, so the replay never states a day it doesn't
  * have and still ends on the hangar's own count. A listing day after today
  * is today's. Null with fewer than two lit squares or no span to play.
@@ -214,8 +213,9 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
         />
       </div>{" "}
       <p className="js-replay-note mb-4 text-xs text-muted" hidden>
-        From {shortDate(data.from)} to today. Each aircraft lights on the day this tracker first
-        listed it{data.undated > 0 ? `; ${fmt(data.undated)} with no listing date light last` : ""}.
+        From {shortDate(data.from)} to today. Each aircraft lights on the day it joined our list
+        {data.undated > 0 ? `; ${fmt(data.undated)} with no listing date light last` : ""}. Aircraft
+        no longer in our count are not drawn.
         {data.stop !== undefined &&
           ` Play ends on ${replayDate(data.from, data.stop)}, the year's last day; the slider goes on to today.`}
         {imports && (

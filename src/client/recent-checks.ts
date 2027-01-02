@@ -32,6 +32,7 @@
 import { canonicalFlightInput } from "../airlines/flight-input";
 import { EYEBROW_TEXT, PANEL_PAD, SURFACE } from "../components/ui/box-classes";
 import { labelPhrase, monthDay, wholeDates } from "../components/ui/format";
+import { answerPath } from "./answer-path";
 import { esc } from "./esc";
 import { ANSWER_TONES, type AnswerTone, answerHeadlineClass } from "./flight-answer";
 import {
@@ -43,6 +44,7 @@ import {
   checkPageHref,
   hubAnswerPath,
 } from "./flight-search";
+import { inTime } from "./timed-fetch";
 import { countRowView, rowKind } from "./view-count";
 
 export const RECENT_KEY = "recent_checks_v1";
@@ -59,6 +61,9 @@ export interface Seen {
   firm: boolean;
   /** The aircraft it named, sorted; empty when it named none. */
   tails: string[];
+  /** A Starlink plane that the page called planned, no yes: such planes are
+   * often swapped. Absent in rows kept before it was. */
+  planned?: true;
   /** A forecast's figure as it was printed ("74%", "≥40%"); absent for a firm
    * answer, and in rows kept before figures were. */
   odds?: string;
@@ -135,6 +140,7 @@ const isSeen = (v: unknown): v is Seen => {
     Array.isArray(s.tails) &&
     s.tails.length <= MAX_TAILS &&
     s.tails.every((t) => typeof t === "string" && TAIL_RE.test(t)) &&
+    (s.planned === undefined || s.planned === true) &&
     (s.odds === undefined || (typeof s.odds === "string" && ODDS_RE.test(s.odds)))
   );
 };
@@ -143,6 +149,7 @@ const copySeen = (s: Seen): Seen => ({
   tone: s.tone,
   firm: s.firm,
   tails: [...s.tails],
+  ...(s.planned ? { planned: true as const } : {}),
   ...(s.odds ? { odds: s.odds } : {}),
 });
 
@@ -319,16 +326,30 @@ export function checkedWhen(
   return `on ${DATE_RE.test(day) ? monthDay(day, nowSec) : day}`;
 }
 
+/** True of a "likely yes" and of a plane only planned, which share the tone. */
+const WAS_LIKELY = "a plane on our Starlink list was down to fly it";
+
 const WAS: Record<string, string> = {
   yes: "the answer was a yes",
+  probably: 'the answer was "probably"',
+  likely_yes: WAS_LIKELY,
   partial: "the answer was a yes for some of its legs",
   no: "the answer was a no",
   unknown: "we weren't sure yet",
 };
 
+/** What a firm answer said before; null for one with no word of its own. */
+function firmWas({ tone, planned }: Seen): string | null {
+  // On our list alone: WAS_LIKELY is true of a planned one too.
+  if (!planned || tone === "likely_yes") return WAS[tone] ?? null;
+  return `a Starlink plane was planned${tone === "partial" ? " for some of its legs" : ""}`;
+}
+
 /** A forecast's tier, for a row kept before figures were. */
 const WAS_FORECAST: Record<string, string> = {
   yes: "the answer was a yes",
+  probably: 'the answer was "probably"',
+  likely_yes: WAS_LIKELY,
   likely: "the forecast was likely",
   maybe: "the forecast was a maybe",
   unlikely: "the forecast was unlikely",
@@ -384,13 +405,14 @@ export function changeNote(prev: Seen, now: Seen, when: string, hub = false): st
   // More or fewer aircraft named is a leg added, dropped or answered
   // differently, which is not a plane changed: only the names are certain.
   const sameCount = prev.tails.length === now.tails.length;
+  const was = moved ? firmWas(prev) : null;
   const said = [
     ...(swapped
       ? [
           `${sameCount ? "the plane was" : "the answer named"} ${planes(prev.tails)}, now ${planes(now.tails)}`,
         ]
       : []),
-    ...(moved && WAS[prev.tone] ? [WAS[prev.tone]] : []),
+    ...(was ? [was] : []),
   ];
   if (said.length === 0) return null;
   return `Changed since you checked ${when}: ${said.join("; ")}.`;
@@ -476,17 +498,6 @@ const idLine = (c: RecentCheck, nowSec: number) =>
   [c.f, monthDay(c.d, nowSec), ...(c.o && c.a ? [`${c.o} → ${c.a}`] : []), ...(c.t ? [c.t] : [])]
     .map(esc)
     .join(" · ");
-
-/** The flight's own page on this site, with its date and leg. */
-export function answerPath(c: Pick<RecentCheck, "f" | "d" | "o" | "a">): string {
-  const leg = new URLSearchParams();
-  if (c.o) leg.set("origin", c.o);
-  if (c.a) leg.set("destination", c.a);
-  const query = leg.toString();
-  // Joined at run time so the bundle holds no address template a crawler can
-  // lift and request (see tailPagePath in flight-answer.ts).
-  return `${["", "check-flight", encodeURIComponent(c.f), encodeURIComponent(c.d)].join("/")}${query ? `?${query}` : ""}`;
-}
 
 /** What a hub row asked besides the number, as its answer page's address
  * carries it (HUB_ANSWER_QUERY). */
@@ -651,10 +662,12 @@ export async function askAirlineSite(
   if (c.a) leg.set("destination", c.a);
   const query = leg.toString();
   const path = [...ANSWER_PATH, encodeURIComponent(c.f), encodeURIComponent(c.d)].join("/");
-  const res = await fetch(`${path}${query ? `?${query}` : ""}`);
-  if (!res.ok) return null;
-  const body: unknown = await res.json();
-  return isRowAnswer(body) ? body : null;
+  return inTime(async (signal) => {
+    const res = await fetch(`${path}${query ? `?${query}` : ""}`, { signal });
+    if (!res.ok) return null;
+    const body: unknown = await res.json();
+    return isRowAnswer(body) ? body : null;
+  });
 }
 
 /** The hub's answer for one flight, as its flight box asks; null for a
@@ -668,8 +681,10 @@ export async function askHub(
   if (c.o) params.set("origin", c.o);
   if (c.a) params.set("destination", c.a);
   if (c.t) params.set("aircraft_type", c.t);
-  const res = await fetch(`${path}?${params}`);
-  const body = (await res.json()) as CheckAnyBody;
+  const body = await inTime(async (signal) => {
+    const res = await fetch(`${path}?${params}`, { signal });
+    return (await res.json()) as CheckAnyBody;
+  });
   return body && typeof body === "object" && !body.error ? body : null;
 }
 

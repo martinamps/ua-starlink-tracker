@@ -1,23 +1,38 @@
 import React from "react";
 import { aircraftName } from "../airlines/aircraft-families";
 import {
+  onOurList,
+  ourCountDate,
   ownCountAsOf,
   ownCountCredit,
+  ownCountCreditShort,
+  rowLead,
   trackedAirlineOrder,
   trackingMethod,
   typeSumCredit,
   typeSumParts,
+  withPartnersSentence,
 } from "../airlines/published-count";
-import { AIRLINES, type AirlineConfig, airlineHomeUrl } from "../airlines/registry";
+import {
+  AIRLINES,
+  type AirlineConfig,
+  type PhaseBriefLine,
+  SITES,
+  airlineHomeUrl,
+  airlineSlug,
+  siteForAirline,
+} from "../airlines/registry";
 import type { AirlineFactsEntry } from "../airlines/rollout-facts";
+import { yesBasis } from "../airlines/starlink-basis";
 import type { PopularFlight } from "../database/database";
 import type { PerAirlineStat, RecentInstall } from "../types";
 import { routePlannerPath } from "../utils/airport-renames";
 import { denominatorIsPublishable } from "../utils/share-cards";
 import { PROVIDER_LABEL } from "./fleet/providers";
 import { operatorName } from "./home/aircraft-list";
-import { ButtonLink, Chip, Eyebrow, Panel } from "./layout";
+import { ButtonLink, Chip, Eyebrow, HUB_CHECK_ANCHOR, LINK, Panel } from "./layout";
 import { listedNotYetVerified } from "./newly-equipped-page";
+import { tailAnswerHref } from "./tail-link";
 import { fmt, monthDay, pct } from "./ui/format";
 import { Meter } from "./ui/meter";
 import { Pill, type Tone } from "./ui/tone";
@@ -174,13 +189,17 @@ export function completeScope(code: string | undefined): string | undefined {
 /** Can this airline's equipped/total ratio be published? Same rule the share
  * card and /badge.svg follow, so no surface quotes a share another refuses. */
 export function shareIsPublishable(cfg: AirlineConfig, stat: PerAirlineStat): boolean {
-  return denominatorIsPublishable(stat.starlink, stat.total, cfg.rollout.rosterIsProgramScope);
+  const { n, total } = rowLead(stat);
+  return denominatorIsPublishable(n, total, cfg.rollout.rosterIsProgramScope);
 }
 
 export function trackedStage(cfg: AirlineConfig, stat: PerAirlineStat): StageInfo {
   if (shareIsPublishable(cfg, stat)) {
-    const share = stat.starlink / stat.total;
-    const stage: Stage = share >= 1 ? "Complete" : share >= 0.6 ? "Mostly done" : "Installing";
+    const { n, total } = rowLead(stat);
+    // A chart can leave out types we list (Alaska's 737-700s): every aircraft
+    // on it is not yet the whole fleet.
+    const whole = n >= total && n >= stat.total;
+    const stage: Stage = whole ? "Complete" : n / total >= 0.6 ? "Mostly done" : "Installing";
     return { stage, label: stage };
   }
   const stage = rolloutStage(cfg);
@@ -232,7 +251,7 @@ export function factsStage(
   return { stage, label: scope ? `${stage} (${scope})` : stage };
 }
 
-/** "first 8 787s" from a facts label "Complete (first 8 787s)". */
+/** "first eight 787s" from a facts label "Complete (first eight 787s)". */
 export function factsCompleteScope(statusLabel: string): string | undefined {
   return statusLabel.match(/^Complete \((.+)\)$/)?.[1];
 }
@@ -288,6 +307,41 @@ export function StagePill({ info }: { info: StageInfo }) {
  * whole-type counts, or no count (see
  * published-count.ts), and ranks by that.
  */
+/** Whose figure leads a hub row while it is the airline's own chart's, of
+ * which day, and our count of the same aircraft with its own: "Per Alaska's own
+ * chart, as of Dec 1, 2026. On our list: 105 of 348, as of Dec 30, 2026."
+ * Nothing where our count leads. */
+export function ChartLeadLine({
+  cfg,
+  stat,
+  className,
+}: { cfg: AirlineConfig; stat: PerAirlineStat; className: string }) {
+  const { own } = rowLead(stat);
+  if (!own) return null;
+  const more = withPartnersSentence(cfg, own, stat.airlineCount);
+  return (
+    <p className={className}>
+      Per{" "}
+      <a
+        href={own.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-accent hover:underline"
+      >
+        {cfg.shortName}'s own chart
+      </a>
+      , <span className="whitespace-nowrap">{ownCountAsOf(own)}</span>. {onOurList(stat)}
+      {ourCountDate(stat)}.{more && ` ${more}`}
+    </p>
+  );
+}
+
+/** "+170 in the last 30 days": installs our list dates, so beside a chart's
+ * figure they are said to be on it. */
+export function recentInstallsText(stat: PerAirlineStat): string {
+  return `+${fmt(stat.installs30d ?? 0)}${rowLead(stat).own ? " on our list" : ""} in the last 30 days`;
+}
+
 /** The airline's own count beside a row that counts only the aircraft it
  * operates: "Alaska's own chart counts 171 of 379 as of Dec 1, 2026,
  * Hawaiian A321neo & A330 included." */
@@ -315,6 +369,54 @@ function AirlineCountLine({
   );
 }
 
+/**
+ * A by-type rollout at a glance, for an airline whose phaseNote is too long to
+ * stand between two rows: which types have it, where to ask about one flight,
+ * and the note itself, whole, in a fold under them. The fold is plain markup,
+ * so it opens without a script and a search engine or assistant reads it.
+ */
+function PhaseAtAGlance({
+  cfg,
+  lines,
+  note,
+}: {
+  cfg: AirlineConfig;
+  lines: readonly PhaseBriefLine[];
+  note: string | undefined;
+}) {
+  return (
+    <div className="mt-1 text-sm text-secondary">
+      <dl className="flex flex-wrap gap-x-5">
+        {lines.map((l) => (
+          <React.Fragment key={l.label}>
+            <div>
+              <dt className="inline font-semibold text-primary">{l.label}:</dt>{" "}
+              <dd className="inline">{l.types}</dd>
+            </div>{" "}
+          </React.Fragment>
+        ))}
+      </dl>{" "}
+      <p>
+        Your plane can change:{" "}
+        <a href={`#${HUB_CHECK_ANCHOR}`} className={LINK}>
+          check your flight
+        </a>
+      </p>{" "}
+      <details>
+        <summary className="cursor-pointer pt-2 pb-1 text-accent hover:underline">
+          Details, dates and sources
+        </summary>{" "}
+        <p>{note}</p>{" "}
+        <p className="mt-2">
+          <a href={`/airlines/${airlineSlug(cfg)}`} className={LINK}>
+            {cfg.name}, type by type →
+          </a>
+        </p>
+      </details>
+    </div>
+  );
+}
+
 export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
   const rows = trackedAirlineOrder(
     stats
@@ -325,6 +427,8 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
     <ul className="divide-y divide-subtle">
       {rows.map(({ stat, cfg, published }) => {
         const publishable = published.basis === "tracked" && shareIsPublishable(cfg, stat);
+        const lead = rowLead(stat);
+        const brief = cfg.rollout.phaseBrief;
         return (
           <React.Fragment key={cfg.code}>
             <li className="py-3 first:pt-0 last:pb-0">
@@ -337,7 +441,13 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
               <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
                 <span className="flex flex-1 flex-wrap items-baseline gap-x-2">
                   <a
-                    href={stat.href || "#"}
+                    // An airline with no site of its own is answered on its page
+                    // here: stat.href's ?filter= opens the home again, at the top.
+                    href={
+                      siteForAirline(cfg.code, true)
+                        ? stat.href || "#"
+                        : `/airlines/${airlineSlug(cfg)}`
+                    }
                     className="font-display text-base text-primary hover:text-accent transition-colors"
                   >
                     {cfg.name}
@@ -355,16 +465,16 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
               {publishable ? (
                 <div className="mt-2 grid grid-cols-[1fr_auto] items-center gap-3">
                   <Meter
-                    share={stat.starlink / stat.total}
+                    share={lead.n / lead.total}
                     color={stat.accentText ?? stat.accentColor}
-                    label={`${cfg.name}: ${fmt(stat.starlink)} of ${fmt(stat.total)} aircraft (${pct(stat.starlink, stat.total)})`}
+                    label={`${cfg.name}: ${fmt(lead.n)} of ${fmt(lead.total)} aircraft (${pct(lead.n, lead.total)})`}
                   />{" "}
                   <span className="text-sm text-secondary tabular-nums">
-                    {fmt(stat.starlink)} of {fmt(stat.total)} · {pct(stat.starlink, stat.total)}
+                    {fmt(lead.n)} of {fmt(lead.total)} · {pct(lead.n, lead.total)}
                   </span>
                 </div>
               ) : published.basis === "type" ? (
-                <p className="mt-1 text-sm text-secondary">{stat.phaseNote}</p>
+                !brief && <p className="mt-1 text-sm text-secondary">{stat.phaseNote}</p>
               ) : (
                 <p className="mt-1 text-sm text-secondary">
                   <strong className="font-semibold text-primary tabular-nums">
@@ -374,7 +484,7 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
                   {published.basis !== "tracked" && (
                     <>
                       {published.basis === "airline"
-                        ? `, ${ownCountCredit(cfg, published)}`
+                        ? `, ${(brief ? ownCountCreditShort : ownCountCredit)(cfg, published)}`
                         : `: ${typeSumParts(published)}, ${typeSumCredit(published)}`}{" "}
                       {!published.reportedBy && "("}
                       <a
@@ -389,15 +499,21 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
                     </>
                   )}
                   .{published.basis === "type-sum" && " The total is our sum of those counts."}{" "}
-                  {stat.phaseNote}
+                  {!brief && stat.phaseNote}
                 </p>
               )}{" "}
+              {brief && (
+                <>
+                  <PhaseAtAGlance cfg={cfg} lines={brief} note={stat.phaseNote} />{" "}
+                </>
+              )}
+              <ChartLeadLine cfg={cfg} stat={stat} className="mt-1 text-xs text-muted" />
               {(stat.installs30d ?? 0) > 0 && (
-                <p className="mt-1 text-xs text-muted">
-                  +{fmt(stat.installs30d ?? 0)} in the last 30 days
-                </p>
+                <p className="mt-1 text-xs text-muted">{recentInstallsText(stat)}</p>
               )}{" "}
-              {stat.airlineCount && <AirlineCountLine cfg={cfg} count={stat.airlineCount} />}
+              {stat.airlineCount && !lead.own && (
+                <AirlineCountLine cfg={cfg} count={stat.airlineCount} />
+              )}
             </li>{" "}
           </React.Fragment>
         );
@@ -405,6 +521,18 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
     </ul>
   );
 }
+
+/** A plane's own page on its airline's site; where that has none, the site's
+ * home with the tail typed into its list. The list holds only some of the
+ * planes, so on a site with pages it can say "No aircraft match" of a new one. */
+const newPlaneHref = (code: AirlineConfig["code"], tail: string) =>
+  tailAnswerHref(SITES.airline, tail, code) ?? airlineHomeUrl(code, { q: tail });
+
+/** An install that our list alone counts, at an airline whose yes says so. */
+const listedOnly = (r: RecentInstall): boolean => {
+  const cfg = AIRLINES[r.airline];
+  return !!cfg && yesBasis(cfg, [r.Aircraft], [])?.by === "list";
+};
 
 export function RecentInstallsFeed({
   items,
@@ -437,7 +565,7 @@ export function RecentInstallsFeed({
                   {g.rows.map((r) => (
                     <React.Fragment key={r.TailNumber}>
                       <a
-                        href={airlineHomeUrl(g.cfg.code, { q: r.TailNumber })}
+                        href={newPlaneHref(g.cfg.code, r.TailNumber)}
                         className="flex items-center gap-2 px-2 py-1 rounded hover:bg-surface-elevated transition-colors group"
                       >
                         <span className="font-mono text-xs text-primary group-hover:text-accent transition-colors w-16">
@@ -458,6 +586,11 @@ export function RecentInstallsFeed({
                       {listedNotYetVerified(r) && (
                         <div className="px-2 pb-1 text-xs text-secondary">
                           {PROVIDER_LABEL.starlink_listed}
+                        </div>
+                      )}
+                      {listedOnly(r) && (
+                        <div className="px-2 pb-1 text-xs text-secondary">
+                          Listed, not confirmed
                         </div>
                       )}
                     </React.Fragment>

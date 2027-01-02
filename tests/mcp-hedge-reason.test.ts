@@ -81,11 +81,13 @@ describe("predict_flight_starlink: the sentence on the sample under its figure",
     }
 
     // Number-priced: no departure logged, eight checks six to eight weeks old,
-    // each worth under half a fresh one.
-    for (let k = 0; k < 8; k++) {
-      const yes = k !== 3;
-      checked("UA902", (yes ? STARLINK : OTHER)[k % 2], now - (42 + 2 * k) * DAY_SEC, yes);
-    }
+    // each worth under half a fresh one. UA902 has one of last month's besides.
+    for (const fn of ["UA902", "UA903"])
+      for (let k = 0; k < 8; k++) {
+        const yes = k !== 3;
+        checked(fn, (yes ? STARLINK : OTHER)[k % 2], now - (42 + 2 * k) * DAY_SEC, yes);
+      }
+    checked("UA902", STARLINK[0], now - 25 * DAY_SEC, true);
 
     // Route-priced high: six departures in the past week, on one pair.
     for (const d of [1, 2, 3, 4, 5, 6]) {
@@ -141,12 +143,19 @@ describe("predict_flight_starlink: the sentence on the sample under its figure",
     expect(pred.method).toBe("flight_history_smoothed");
     expect(pred.confidence).toBe("medium");
     expect(pred.n_observations).toBeGreaterThanOrEqual(5);
-    expect(pred.n_recent_observations).toBe(0);
+    expect(pred.n_recent_observations).toBe(1);
 
     const text = await predict("UA902");
     expect(text).toContain("medium confidence");
     expect(text).toContain(`${OLD_HISTORY}, so the estimate may lag recent installs.`);
     expect(text).not.toContain(WEIGHTED_SAMPLE);
+  });
+
+  test("with no check of the last month, they say so as the flight's page does", async () => {
+    expect(predictLegOrFlight(reader(), "UA903").n_recent_observations).toBe(0);
+    const text = await predict("UA903");
+    expect(text).toContain("The flights behind these odds are more than a month old.");
+    expect(text).not.toContain(OLD_HISTORY);
   });
 
   test("route-priced high odds on 5-10 weighted flights don't call the sample solid", async () => {

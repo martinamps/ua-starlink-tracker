@@ -6,6 +6,8 @@
  * happened.
  */
 
+import type { AirlineConfig } from "../airlines/registry";
+import { listOnlyTailOf } from "../api/listed-doubt";
 import type { PlaneSwap, SwapStarlinkChange } from "../components/check-flight/types";
 import type { AssignmentLogRow } from "../database/assignment-log";
 import { toIata } from "../utils/airport-code";
@@ -14,11 +16,24 @@ import { isSwap, legRows } from "../utils/ics";
 import type { ScopedReader } from "./context";
 import { type VerdictWithWindow, watchVerdictFrom } from "./watch";
 
+type SwapReader = Pick<
+  ScopedReader,
+  | "getTailStarlinkFlag"
+  | "getUnverifiedTails"
+  | "getUnconfirmedListing"
+  | "getUnfinishedTypes"
+  | "assignedTails"
+>;
+
 function changeOf(from: boolean | null, to: boolean): SwapStarlinkChange {
   if (from === null) return "unknown";
   if (from === to) return "same";
   return to ? "gained" : "lost";
 }
+
+/** The side of a swap a doubt is on, null for neither. */
+export const swapSide = (from: boolean, to: boolean): "from" | "to" | "both" | null =>
+  from ? (to ? "both" : "from") : to ? "to" : null;
 
 /** Distinct departure airports the day's flight flies: one per leg. */
 function legsFlown(
@@ -44,10 +59,11 @@ function legOf(row: AssignmentLogRow): { dep: string; arr: string | null } {
  * there: null unless that plane is not the first one logged on the leg.
  */
 function swapOn(
-  reader: Pick<ScopedReader, "getTailStarlinkFlag">,
+  cfg: AirlineConfig,
+  reader: SwapReader,
   rows: readonly AssignmentLogRow[],
   tail: string,
-  toStarlink: boolean | null,
+  shown: boolean | null,
   severalLegs: boolean
 ): PlaneSwap | null {
   const current = rows.find((r) => r.tail_number === tail);
@@ -71,8 +87,19 @@ function swapOn(
         .map((r) => r.tail_number)
     ),
   ];
+  // A plane its own page calls "Not confirmed" is no yes and no plain no, so
+  // a swap from or to it is told as neither gained nor lost.
+  const settled = (t: string, starlink: boolean | null) =>
+    starlink === false && reader.getUnconfirmedListing(t) ? null : starlink;
+  const toStarlink = settled(tail, shown);
   const flag = reader.getTailStarlinkFlag(first.tail_number, first.airline);
-  const fromStarlink = flag === null ? null : flag === 1;
+  const fromStarlink = settled(first.tail_number, flag === null ? null : flag === 1);
+  const unverified = reader.getUnverifiedTails();
+  const listOnly = listOnlyTailOf(cfg, reader);
+  const sideOf = (doubted: (t: string) => boolean) =>
+    swapSide(!!fromStarlink && doubted(first.tail_number), !!toStarlink && doubted(tail));
+  const probably = sideOf((t) => unverified.has(t));
+  const likely = sideOf(listOnly);
   return {
     from: first.tail_number,
     between,
@@ -80,6 +107,8 @@ function swapOn(
     seenAt: current.first_seen,
     zone: airportTimezone(toIata(current.departure_airport)) ?? null,
     toStarlink: toStarlink === true,
+    ...(probably ? { probably } : {}),
+    ...(likely ? { likely } : {}),
     fromStarlink,
     change: toStarlink === null ? "unknown" : changeOf(fromStarlink, toStarlink),
     leg: severalLegs ? legOf(current) : null,
@@ -87,7 +116,8 @@ function swapOn(
 }
 
 export function planeSwapFor(
-  reader: Pick<ScopedReader, "getTailStarlinkFlag">,
+  cfg: AirlineConfig,
+  reader: SwapReader,
   verdict: VerdictWithWindow,
   history: readonly AssignmentLogRow[],
   /** Departure airports the answer lists for the day, beside the log's. */
@@ -99,6 +129,7 @@ export function planeSwapFor(
   const tail = seen.tail;
   if (!tail || !isSwap(history, seen, leg.dep)) return null;
   return swapOn(
+    cfg,
     reader,
     legRows(history, leg.dep),
     tail,
@@ -121,7 +152,8 @@ export interface ShownLeg {
  * chosen) names a plane on each, which can have changed too. Travel order.
  */
 export function otherLegSwaps(
-  reader: Pick<ScopedReader, "getTailStarlinkFlag">,
+  cfg: AirlineConfig,
+  reader: SwapReader,
   verdict: VerdictWithWindow,
   history: readonly AssignmentLogRow[],
   shown: readonly ShownLeg[]
@@ -137,7 +169,7 @@ export function otherLegSwaps(
     const dep = toIata(s.dep);
     if (done.has(dep)) continue;
     done.add(dep);
-    const swap = swapOn(reader, legRows(history, dep), s.tail, s.starlink, true);
+    const swap = swapOn(cfg, reader, legRows(history, dep), s.tail, s.starlink, true);
     if (swap) swaps.push(swap);
   }
   const departs = (sw: PlaneSwap) =>

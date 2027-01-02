@@ -8,6 +8,7 @@
  */
 
 import { OBSERVED_WIFI_SOURCES } from "../airlines/registry";
+import type { AssignmentLogRow } from "../database/assignment-log";
 import type { ScopedReader } from "../database/reader";
 import { type ShopExitFacts, shopExitFactsOf } from "../database/shop-exit";
 import { inLookupWindow, unixNow } from "../database/sql/windows";
@@ -549,6 +550,8 @@ export interface FallbackSegment {
   fleet_type?: string | null;
   /** A first-read count that waits for its next read (database/first-read.ts). */
   first_read_at?: number | null;
+  /** Since when the community sheet lists an unverified plane (listedSinceSql). */
+  listed_since?: number | null;
   /** The exit a shop-exit count stands on (sql/equipped.ts, evidence 7). */
   shop_exit?: ShopExitFacts | null;
 }
@@ -579,7 +582,10 @@ export function resolveTailVerdict(
     // sources (alaska-json/qatar equipment inference) may still settle the
     // verdict, but at the spreadsheet/'likely' tier — a type rule must never
     // wear the same label as a united.com-observed banner.
-    const observed = reader.computeWifiConsensus(tail, { sources: OBSERVED_WIFI_SOURCES });
+    const observed = reader.computeWifiConsensus(tail, {
+      sources: OBSERVED_WIFI_SOURCES,
+      asSwept: true,
+    });
     if (observed.verdict === "Starlink") {
       return { hasStarlink: true, confidence: "verified", ...base };
     }
@@ -587,7 +593,8 @@ export function resolveTailVerdict(
     // provider, and is never "verified".
     const exit = shopExitFactsOf(sp);
     if (exit) return { hasStarlink: true, confidence: "spreadsheet", shop_exit: exit, ...base };
-    const consensus = observed.verdict !== null ? observed : reader.computeWifiConsensus(tail);
+    const consensus =
+      observed.verdict !== null ? observed : reader.computeWifiConsensus(tail, { asSwept: true });
     if (consensus.verdict === "Starlink") {
       return { hasStarlink: true, confidence: "spreadsheet", ...base };
     }
@@ -600,10 +607,15 @@ export function resolveTailVerdict(
     if (uf?.starlink_status === "negative") {
       return negativeTailVerdict(reader, tail, uf, nowSec, "disputed", base);
     }
+    // The settle that stands, as the count and the plane's own page read it.
+    if (sp.verified === 1) return { hasStarlink: true, confidence: "verified", ...base };
+    // A listing that doesn't count yet says nothing of the plane either way.
+    if (sp.held === 1) return { hasStarlink: null, confidence: "unknown", ...base };
     return {
       hasStarlink: true,
       confidence: "spreadsheet",
       first_read_at: uf?.first_read_counted_at ?? null,
+      listed_since: sp.listed_since,
       ...base,
     };
   }
@@ -636,6 +648,7 @@ interface TailVerdict {
   verified_wifi?: string | null;
   verified_at?: number | null;
   first_read_at?: number | null;
+  listed_since?: number | null;
   shop_exit?: ShopExitFacts | null;
 }
 
@@ -693,6 +706,10 @@ export function storedSightingAsOf(segments: FallbackSegment[] | null | undefine
  * tail that would answer yes, and the answer is null: the caller says what it
  * said before this existed. A yes from a tail the updater does not track has
  * nothing to correct it between lookups, so it is never replayed.
+ *
+ * But a leg that left with a listed plane (leftOnListed) is why the schedule
+ * dropped it. That yes stands on its own, however long ago the plane was last
+ * read, and the date's other legs are told beside it.
  */
 export function storedTailSightings(
   reader: ScopedReader,
@@ -701,12 +718,11 @@ export function storedTailSightings(
   startOfDay: number,
   endOfDay: number,
   scheduled: ReadonlySet<string>,
-  nowSec = unixNow()
+  nowSec = unixNow(),
+  dayLog: () => readonly AssignmentLogRow[] = () => reader.getAssignmentHistory(variants, date)
 ): FallbackSegment[] | null {
   if (!inLookupWindow(startOfDay, endOfDay, nowSec)) return null;
-  const history = reader.getAssignmentHistory(variants, date) as Array<
-    ReturnType<ScopedReader["getAssignmentHistory"]>[number] & { withdrawn_at?: number | null }
-  >;
+  const history = dayLog();
   if (history.length === 0 || reader.hasUnreadAircraft(variants, date)) return null;
 
   const newest = new Map<string, (typeof history)[number]>();
@@ -724,22 +740,27 @@ export function storedTailSightings(
 
   const segments: FallbackSegment[] = [];
   let asOf = nowSec;
+  let open = false;
+  let flewWithStarlink = false;
   for (const [departure, r] of newest) {
-    if (reader.assignedTails.getStarlinkPlaneByTail(r.tail_number)) {
-      if (scheduled.has(storedSightingKey(departure, r.tail_number))) continue;
-      return null;
-    }
+    const listed = reader.assignedTails.getStarlinkPlaneByTail(r.tail_number) !== null;
+    if (listed && scheduled.has(storedSightingKey(departure, r.tail_number))) continue;
     if (
       r.withdrawn_at ||
       r.departure_time === null ||
       r.arrival_time === null ||
       !r.arrival_airport ||
-      nowSec - r.last_seen > STORED_SIGHTING_MAX_AGE_SEC
+      (!r.departed_at && nowSec - r.last_seen > STORED_SIGHTING_MAX_AGE_SEC)
     ) {
-      return null;
+      open = true;
+      continue;
     }
     const v = resolveTailVerdict(reader, r.tail_number, nowSec, false);
-    if (v.hasStarlink === true) return null;
+    if (listed ? !leftOnListed(r, v.hasStarlink) : v.hasStarlink === true) {
+      open = true;
+      continue;
+    }
+    if (v.hasStarlink === true) flewWithStarlink = true;
     segments.push({
       tail_number: r.tail_number,
       aircraft_model:
@@ -756,14 +777,27 @@ export function storedTailSightings(
       verified_at: v.verified_at,
       operated_by: v.operated_by,
       fleet_type: v.fleet_type,
+      ...(v.hasStarlink === true
+        ? { first_read_at: v.first_read_at, listed_since: v.listed_since, shop_exit: v.shop_exit }
+        : {}),
     });
-    asOf = Math.min(asOf, r.last_seen);
+    asOf = Math.min(asOf, Math.max(r.last_seen, r.departed_at ?? 0));
   }
-  if (segments.length === 0) return null;
+  if (segments.length === 0 || (open && !flewWithStarlink)) return null;
   segments.sort(flyingOrder);
   storedAsOf.set(segments, asOf);
   return segments;
 }
+
+/**
+ * Did the leg leave on this listed plane, which is why the schedule dropped it?
+ * Only where we knew then what we say now: a plane fitted since turns no flight
+ * it flew into a yes.
+ */
+const leftOnListed = (
+  r: { departed_at?: number | null; starlink: number | null },
+  hasStarlink: boolean | null
+): boolean => Boolean(r.departed_at) && r.starlink !== null && (r.starlink === 1) === hasStarlink;
 
 /** A departure and the tail on it, spelled one way for the log and the schedule. */
 export const storedSightingKey = (departureAirport: string, tail: string) =>
@@ -830,6 +864,7 @@ export async function lookupFlightTailVerdict(
       operated_by: v.operated_by,
       fleet_type: v.fleet_type,
       ...(v.first_read_at ? { first_read_at: v.first_read_at } : {}),
+      ...(v.listed_since != null ? { listed_since: v.listed_since } : {}),
       ...(v.shop_exit ? { shop_exit: v.shop_exit } : {}),
     });
   }

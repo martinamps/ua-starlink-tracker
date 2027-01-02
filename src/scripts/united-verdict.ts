@@ -28,8 +28,14 @@ import {
   updateVerifiedWifi,
 } from "../database/database";
 import { reconcileFitLineListings } from "../database/fit-line-listing";
+import { settleListings } from "../database/listing-rule";
 import { type CheckedLeg, placeSiteAircraft } from "../database/site-swap";
-import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
+import {
+  failureKindOf,
+  recordSourceFailure,
+  recordSourceSuccess,
+  unitedRefusesUs,
+} from "../database/source-health";
 import { unixNow } from "../database/sql/windows";
 import { debug, info, warn } from "../utils/logger";
 import { pingFirstRead } from "./indexnow";
@@ -191,6 +197,27 @@ export function classifyUnitedCheck(
   return verdict;
 }
 
+/** How the browser reports a page load that united.com turns away. */
+const TURNED_AWAY = "net::ERR_HTTP2_PROTOCOL_ERROR";
+
+/**
+ * united.com turned this check away, and was refusing us already, which
+ * source.quiet reports. Everything else is counted in verification.check as it
+ * always was, whatever the site's state: the first refusals after an answer, a
+ * page that loads and can't be read, a timeout, a fault of ours, and a refusal
+ * of another shape.
+ *
+ * Ask before the verdict is written. Writing it adds this check to the run of
+ * failures, and the one that completes the run would pass for known.
+ */
+export function isKnownRefusal(db: Database, verdict: UnitedVerdict): boolean {
+  return (
+    verdict.category === "error" &&
+    !!verdict.observation.error?.includes(TURNED_AWAY) &&
+    unitedRefusesUs(db)
+  );
+}
+
 /**
  * Write a classified united.com observation in one transaction: log row(s),
  * swap-capture settle, and the consensus-gated starlink_planes.verified_wifi
@@ -323,6 +350,7 @@ function settleConsensus(
   opts: { tag?: string; clearOnAmbiguous?: boolean } = {}
 ): WifiConsensus {
   const { tag = "", clearOnAmbiguous = true } = opts;
+  settleListings(db, undefined, tail);
   const consensus = computeWifiConsensus(db, tail, {
     sources: OBSERVED_WIFI_SOURCES,
     airline: "UA",
@@ -379,7 +407,7 @@ function settleConsensus(
     log.info(`${tail}${tag}: consensus ambiguous, verified_wifi cleared (${consensus.reason})`);
   } else if (clearOnAmbiguous) {
     (log.debug ?? log.info)(
-      `${tail}${tag}: consensus unsettled with no Starlink read, verified_wifi stays ${listing?.verified_wifi} (${consensus.reason})`
+      `${tail}${tag}: consensus unsettled on reads that can't clear it, verified_wifi stays ${listing?.verified_wifi} (${consensus.reason})`
     );
   }
   return consensus;
@@ -396,10 +424,15 @@ function settleConsensus(
  * whatever its Starlink history. The hourly reconcile writes nothing on an
  * unsettled consensus; this
  * keeps a check's settle from doing more on the same reads. A Starlink
- * verdict still clears, which leaves the tail counted, unverified.
+ * verdict clears too, which leaves the tail counted, unverified, but not on
+ * reads that all agree with it: once a tail has gone unread for longer than
+ * the window, its next Starlink read stands alone there, too few to settle
+ * on, and clearing on it called a confirmed plane unconfirmed until the
+ * second one, which then dated it as a new find.
  */
 function unsettledMayClear(listingWifi: string | null, consensus: WifiConsensus): boolean {
-  if (listingWifi === null || listingWifi === "Starlink") return true;
+  if (listingWifi === null) return true;
+  if (listingWifi === "Starlink") return consensus.starlinkPct < 1;
   return consensus.starlinkPct > 0;
 }
 

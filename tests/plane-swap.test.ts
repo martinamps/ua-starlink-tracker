@@ -80,6 +80,22 @@ describe("plane swap on the dated answer page (synthetic)", () => {
     expect(text).not.toContain("Starlink lost");
   });
 
+  test("both with Starlink, one on the list alone: only that one probably has it", async () => {
+    const [N1, N2]: [string, string | null][] = [
+      ["N11111", "Starlink"],
+      ["N33333", "Starlink"],
+    ];
+    const listed = (tail: string): [string, string | null] => [tail, null];
+    for (const [first, second, said] of [
+      [listed("N11111"), N2, "N33333 has Starlink, and N11111 probably does."],
+      [N1, listed("N33333"), "N11111 has Starlink, and N33333 probably does."],
+      [listed("N11111"), listed("N33333"), "Both N11111 and N33333 probably have Starlink."],
+    ] as const) {
+      const { text } = await bodyOf(createApp(swapped(first, second)), page, UA_HOST);
+      expect(text.slice(text.indexOf('id="plane-swap"'))).toContain(said);
+    }
+  });
+
   /** Three planes in turn, each logged an hour after the one before. */
   function swappedTwice(...planes: Array<[string, string | null]>) {
     const db = makeSyntheticDb();
@@ -201,6 +217,101 @@ describe("plane swap on the dated answer page (synthetic)", () => {
     expect(note).toContain("This departure had N11111 first.");
     expect(note).not.toContain(" leg had ");
     expect(note).not.toContain("(SFO)");
+  });
+
+  /** Whether the note stands over the answer or under it. */
+  async function placed(db: ReturnType<typeof makeSyntheticDb>, path = page) {
+    const { text } = await bodyOf(createApp(db), path, UA_HOST);
+    expect(text).toContain('id="plane-swap"');
+    return text.indexOf('id="plane-swap"') < text.indexOf('id="flight-answer"') ? "over" : "under";
+  }
+
+  test("over the answer only where Starlink was gained or lost; else the answer comes first", async () => {
+    expect(await placed(swapped(["N11111", "Starlink"], ["N22222", "Thales"]))).toBe("over");
+    expect(await placed(swapped(["N11111", "Thales"], ["N22222", "Starlink"]))).toBe("over");
+    expect(await placed(swapped(["N11111", "Starlink"], ["N22222", "Starlink"]))).toBe("under");
+    expect(await placed(swapped(["N11111", "Thales"], ["N22222", "Viasat"]))).toBe("under");
+  });
+
+  test("a swap on one of the day's flights stands under the answers, and over the one on its own page", async () => {
+    const legs = [
+      { ...leg("UA123", at("19:00")), arrival_airport: "DEN", arrival_time: at("21:00") },
+      { ...leg("UA123", at("22:00")), departure_airport: "DEN", arrival_time: at("23:30") },
+    ];
+    const db = makeSyntheticDb();
+    addPlane(db, "N11111", "Starlink");
+    addPlane(db, "N22222", "Thales");
+    updateFlights(db, "N11111", legs);
+    db.query("UPDATE flight_assignment_log SET first_seen = first_seen - 3600").run();
+    updateFlights(db, "N22222", legs);
+    updateFlights(db, "N11111", []);
+    expect(await placed(db)).toBe("under");
+    expect(await placed(db, `${page}?origin=SFO&destination=DEN`)).toBe("over");
+  });
+
+  test("opened for a journey over two flights, the notes take an id each", async () => {
+    const first = {
+      ...leg("UA123", at("19:00")),
+      arrival_airport: "DEN",
+      arrival_time: at("21:00"),
+    };
+    const second = { ...leg("UA123", at("22:00")), departure_airport: "DEN" };
+    const db = makeSyntheticDb();
+    for (const t of ["N11111", "N22222", "N33333"]) addPlane(db, t, "Starlink");
+    addPlane(db, "N44444", "Thales");
+    updateFlights(db, "N11111", [first]);
+    updateFlights(db, "N44444", [second]);
+    db.query("UPDATE flight_assignment_log SET first_seen = first_seen - 3600").run();
+    updateFlights(db, "N22222", [first]);
+    updateFlights(db, "N33333", [second]);
+    updateFlights(db, "N11111", []);
+    updateFlights(db, "N44444", []);
+    const { text } = await bodyOf(createApp(db), `${page}?origin=SFO&destination=EWR`, UA_HOST);
+    const ids = [...text.matchAll(/id="(plane-swap[^"]*)"/g)].map((m) => m[1]);
+    expect(ids).toEqual(["plane-swap-den", "plane-swap"]);
+  });
+
+  test("beside a flight with no plane yet, the note names its own and stands under the answers", async () => {
+    const own = { ...leg("UA123", at("19:00")), arrival_airport: "DEN", arrival_time: at("21:00") };
+    for (const [first, second, pill] of [
+      ["Starlink", "Thales", "Starlink lost"],
+      ["Thales", "Starlink", "Starlink gained"],
+    ] as const) {
+      const db = makeSyntheticDb();
+      addPlane(db, "N11111", first);
+      addPlane(db, "N22222", second);
+      addPlane(db, "N33333", "Starlink");
+      const now = Math.floor(Date.now() / 1000);
+      for (const [from, to, hour] of [
+        ["SFO", "DEN", "19:00"],
+        ["DEN", "EWR", "22:00"],
+      ] as const) {
+        db.query(
+          `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+           VALUES ('UA123', ?, ?, 7200, ?, ?, 20)`
+        ).run(from, to, now - 30 * 86400, now - 3600);
+        for (let d = 2; d <= 9; d++) {
+          const flew = at(hour) - d * 86400;
+          db.query(
+            `INSERT INTO flight_assignment_log
+               (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+                starlink, departure_time, arrival_time, first_seen, last_seen)
+             VALUES ('UA', 'UA123', ?, ?, ?, 'N33333', NULL, ?, ?, ?, ?)`
+          ).run(departureLocalDate(from, flew), from, to, flew, flew + 7200, flew, flew);
+        }
+      }
+      updateFlights(db, "N11111", [own]);
+      db.query("UPDATE flight_assignment_log SET first_seen = first_seen - 3600").run();
+      updateFlights(db, "N22222", [own]);
+      updateFlights(db, "N11111", []);
+      const { text } = await bodyOf(createApp(db), page, UA_HOST);
+      expect(text).toContain("covers two flights");
+      const note = text.slice(text.indexOf('id="plane-swap"'));
+      expect(note).toContain(pill);
+      expect(note).toContain("The San Francisco (SFO) to Denver (DEN) leg had N11111 first.");
+      expect(await placed(db)).toBe("under");
+      expect(await placed(db, `${page}?origin=SFO&destination=DEN`)).toBe("over");
+    }
   });
 
   test("the API bodies carry no swap key", async () => {

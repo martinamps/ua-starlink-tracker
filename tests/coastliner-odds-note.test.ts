@@ -192,11 +192,11 @@ function noteOf(page: string): string | null {
     : null;
 }
 const oneFlight = (from: string, to: string, start = "Some") =>
-  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321neo that United says has Starlink. If yours is one, your chance is better than this.`;
+  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321 that United says has Starlink. If yours is one, your chance is better than this.`;
 const inTools = (from: string, to: string, start = "Some") =>
-  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321neo that United says has Starlink. These odds are based mostly on other planes, so they're too low for a Coastliner flight.`;
+  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321 that United says has Starlink. These odds are based mostly on other planes, so they're too low for a Coastliner flight.`;
 const board = (from: string, to: string, start = "Some") =>
-  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321neo that United says has Starlink. Odds based mostly on other planes are too low for a Coastliner flight.`;
+  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321 that United says has Starlink. Odds based mostly on other planes are too low for a Coastliner flight.`;
 
 beforeAll(() => {
   setAssignmentFetcher(async () => []);
@@ -421,6 +421,19 @@ describe("in the first days (8 January 2027)", () => {
       expect(check.text, fn).not.toMatch(NOTE);
       // The day after has no plane yet.
       expect(noteOf(await html(w, `/check-flight/${fn}/2027-01-10`)), fn).not.toBeNull();
+    }
+  });
+
+  test("a list with no date keeps the note where every flight has its next plane", async () => {
+    for (const [to, city] of [
+      ["LAX", "Los Angeles"],
+      ["SFO", "San Francisco"],
+    ]) {
+      const list = await api(w, `/api/route-flights?origin=EWR&destination=${to}`);
+      expect(list.flights.every((f: { assignment: unknown }) => f.assignment !== null)).toBe(true);
+      const plan = await html(w, `/route-planner?origin=EWR&destination=${to}`);
+      expect(noteOf(plan)).toBe(board("Newark", city));
+      expect(noteOf(await html(w, `/route-planner/EWR/${to}`))).toBe(board("Newark", city));
     }
   });
 

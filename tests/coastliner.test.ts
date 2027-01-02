@@ -20,6 +20,7 @@ import { AIRLINES } from "../src/airlines/registry";
 import { resolveFlightVerdict, verdictSummary } from "../src/api/check-flight-core";
 import { resolveTailVerdict, setAssignmentFetcher } from "../src/api/flight-verdict";
 import { buildTailPage } from "../src/api/tail-page";
+import { tailStarlinkFlag } from "../src/database/assignment-log";
 import { computeWifiConsensus, reconcileConsensus } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import { addFleet, addFlight, makeFreshDb, utc } from "./helpers";
@@ -241,9 +242,14 @@ describe("on the Coastliner's first full day (7 Jan 2027)", () => {
   });
 
   test("a Coastliner found on a flight by lookup answers the same", () => {
-    const t = resolveTailVerdict(reader(db), "N74756", NOW, false);
+    const t = resolveTailVerdict(reader(db), "N74753", NOW, false);
     expect(t.hasStarlink).toBe(true);
     expect(t.confidence).not.toBe("verified");
+  });
+
+  test("the look-up of one the sheet's hangar note still holds is no yes, like the count", () => {
+    expect(resolveTailVerdict(reader(db), "N74756", NOW, false).hasStarlink).toBeNull();
+    expect(tailStarlinkFlag(db, "N74756", "UA")).not.toBe(1);
   });
 
   test("one still under the sheet's hangar note gets no firm no, and its page says so", async () => {

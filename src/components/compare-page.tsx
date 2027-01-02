@@ -7,6 +7,7 @@
  * slug order.
  */
 
+import { ourCountDate, ownCountAsOf, rowLead } from "../airlines/published-count";
 import { type AirlineConfig, type SiteConfig, airlineSlug } from "../airlines/registry";
 import { type AirlineFactsEntry, formatFactDate } from "../airlines/rollout-facts";
 import type { TypeProgress } from "../database/database";
@@ -14,10 +15,18 @@ import type { SubfleetBreakdown } from "../scripts/starlink-predictor";
 import type { PerAirlineStat } from "../types";
 import { article } from "../utils/grammar";
 import { FactsList, PhaseTable, type TypePhase } from "./airlines-page";
-import { StagePill, trackedStage } from "./atoms";
+import { ChartLeadLine, StagePill, recentInstallsText, trackedStage } from "./atoms";
 import { TypeShareTable } from "./community-airline-page";
 import type { Link } from "./layout";
-import { ButtonLink, Eyebrow, PageHeader, PageShell, Panel, StatValue } from "./layout";
+import {
+  ButtonLink,
+  Eyebrow,
+  HUB_COMPARE_ANCHOR,
+  PageHeader,
+  PageShell,
+  Panel,
+  StatValue,
+} from "./layout";
 import { fmt, pct, shareLabel } from "./ui/format";
 import { Meter } from "./ui/meter";
 
@@ -81,6 +90,7 @@ function SidePanel({ side }: { side: CompareSide }) {
   // per-family table INSTEAD — the blended figure is exactly the average the
   // predict path refuses to publish.
   const showBlended = fleet > 0 && !side.phases && !side.typeProgress;
+  const lead = rowLead(stat);
   return (
     <Panel className="flex flex-col">
       {/* As AirlineProgressList's row: the name wraps inside itself beside the
@@ -101,23 +111,22 @@ function SidePanel({ side }: { side: CompareSide }) {
 
       {showBlended && (
         <>
-          <StatValue className="mb-1" unit={`of ${fmt(fleet)}`}>
-            {fmt(stat.starlink)}
+          <StatValue className="mb-1" unit={`of ${fmt(lead.total)}`}>
+            {fmt(lead.n)}
           </StatValue>
           <div className="text-sm text-secondary mb-2">
-            have Starlink ({pct(stat.starlink, fleet)})
+            have Starlink ({pct(lead.n, lead.total)})
           </div>
+          <ChartLeadLine cfg={cfg} stat={stat} className="text-sm text-secondary mb-2" />
           {side.scopeNote && <p className="text-xs text-muted mb-2">{side.scopeNote}</p>}
           <Meter
-            share={stat.starlink / fleet}
+            share={lead.n / lead.total}
             color={cfg.brand.accentColor}
             size="sm"
             className="mb-3"
           />
           {(stat.installs30d ?? 0) > 0 && (
-            <div className="text-xs text-secondary mb-3">
-              +{fmt(stat.installs30d ?? 0)} in the last 30 days
-            </div>
+            <div className="text-xs text-secondary mb-3">{recentInstallsText(stat)}</div>
           )}
         </>
       )}
@@ -167,6 +176,22 @@ function SidePanel({ side }: { side: CompareSide }) {
   );
 }
 
+const WHOLE_FLEET = "Shares are of each airline's whole fleet. ";
+
+/** What one side's figures are of, whose and from which day, for a pair where
+ * the airline's own chart leads a side: that chart counts other aircraft than
+ * our list and has a date of its own, so the pair shares neither. */
+function shareBasis({ cfg, stat, phases, typeProgress }: CompareSide): string {
+  const { own } = rowLead(stat);
+  if (own) {
+    const operated = cfg.programmePartners ? `${cfg.shortName}-operated ` : "";
+    return `${cfg.shortName}'s share is of the ${operated}aircraft on its own chart, ${ownCountAsOf(own)}.`;
+  }
+  return phases || typeProgress
+    ? `${cfg.shortName}'s table is from our fleet list${ourCountDate(stat)}.`
+    : `${cfg.shortName}'s share is our count of its whole fleet${ourCountDate(stat)}.`;
+}
+
 export default function ComparePage({
   site,
   left,
@@ -184,6 +209,7 @@ export default function ComparePage({
   const sides = [left, right];
   const shares = sides.some((s) => s.stat.total > 0 && !s.phases && !s.typeProgress);
   const byType = sides.some((s) => s.phases || s.typeProgress);
+  const chartLed = sides.some((s) => rowLead(s.stat).own);
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title={heading} dek="Where each Starlink rollout stands, side by side." />
@@ -194,7 +220,7 @@ export default function ComparePage({
           <SidePanel side={right} />
         </div>
         <p className="text-xs text-muted leading-relaxed mt-3 max-w-3xl">
-          {shares && "Shares are of each airline's whole fleet. "}
+          {chartLed ? `${sides.map(shareBasis).join(" ")} ` : shares && WHOLE_FLEET}
           {byType && "Where the table is by type, your aircraft type decides it. "}
           Your flight depends on the aircraft assigned.
         </p>
@@ -205,7 +231,7 @@ export default function ComparePage({
           <Eyebrow className="mb-2">By route</Eyebrow>
           <p className="text-sm text-muted leading-relaxed">
             Compare airlines on a nonstop route with the{" "}
-            <a href="/" className="text-accent hover:underline">
+            <a href={`/#${HUB_COMPARE_ANCHOR}`} className="text-accent hover:underline">
               homepage route comparer
             </a>
             .

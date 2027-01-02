@@ -12,13 +12,14 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, setSystemTime, spyOn } from "bun:test";
 import { type Browser, type BrowserContext, type Page, chromium } from "playwright";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { Fr24UnavailableError } from "../src/api/flightradar24-api";
 import { noteLookupCancellations } from "../src/database/cancelled-departures";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
+import { airportLocalDate, zonedWallTimeSec } from "../src/utils/airport-tz";
 import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";
 import { addFleet, addFlight, addPlane, closeBrowser, makeSyntheticDb } from "./helpers";
 
@@ -27,6 +28,11 @@ const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
 /** The departure no page holds a plane for; the next day's is held. */
 const NEXT = now - (now % 300) + 2 * 3600;
+/** NEXT as the look-up times it, ten minutes off and always on NEXT's own day
+ * in Denver: the page asks about that day, and before midnight ten minutes
+ * later is the next one. */
+const RETIMED =
+  airportLocalDate("DEN", NEXT + 600) === airportLocalDate("DEN", NEXT) ? NEXT + 600 : NEXT - 600;
 const PERSON =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
@@ -61,10 +67,13 @@ const views = () =>
 const VIEW = { airline: "united", surface: "undated" };
 
 let last = 5800;
-/** A number of its own, flown DEN to EWR on N601UX a day after NEXT. */
-function flight(tail = "N601UX"): string {
+/** A number of its own, flown DEN to EWR on N601UX a day after `next`. */
+function flight(next = NEXT): string {
   const fn = `UA${++last}`;
-  addFlight(db, tail, fn, "DEN", NEXT + DAY, { arrivalAirport: "EWR", lastUpdated: now - 1800 });
+  addFlight(db, "N601UX", fn, "DEN", next + DAY, {
+    arrivalAirport: "EWR",
+    lastUpdated: next - 2.5 * 3600,
+  });
   return fn;
 }
 
@@ -76,7 +85,15 @@ interface Opened {
 
 async function open(
   fn: string,
-  opts: { by?: Browser; width?: number; before?: () => void; js?: boolean } = {}
+  opts: {
+    by?: Browser;
+    width?: number;
+    before?: () => void;
+    js?: boolean;
+    zone?: string;
+    /** The browser's own clock, held under the test's hand. */
+    clock?: number;
+  } = {}
 ): Promise<Opened> {
   const width = opts.width ?? 390;
   const context = await (opts.by ?? browser).newContext({
@@ -85,6 +102,7 @@ async function open(
     isMobile: width < 700,
     serviceWorkers: "block",
     javaScriptEnabled: opts.js ?? true,
+    ...(opts.zone ? { timezoneId: opts.zone } : {}),
   });
   context.setDefaultTimeout(5_000);
   context.setDefaultNavigationTimeout(10_000);
@@ -92,8 +110,12 @@ async function open(
     (url) => url.hostname !== "127.0.0.1",
     (route) => route.abort()
   );
+  // The web fonts are optional: a load that gets one late keeps the machine's
+  // own, whose lines can stand a pixel off, and two loads are compared here.
+  await context.route("**/static/fonts/**", (route) => route.abort());
   if (opts.before) await context.addInitScript(opts.before);
   const page = await context.newPage();
+  if (opts.clock) await page.clock.install({ time: opts.clock * 1000 });
   await page.goto(`${origin}/check-flight/${fn}`, { waitUntil: "load" });
   return { page, context, close: () => context.close() };
 }
@@ -105,13 +127,14 @@ const read = (page: Page) =>
       document.querySelector(sel)?.textContent?.replace(/\s+/g, " ").trim() ?? null;
     return {
       opening: said("#next-flight"),
+      word: said("#next-flight-word"),
       note: said("#next-flight-note"),
       trust: said("#next-flight-trust"),
       link: said("#check-unheld-date"),
       time: said("#next-flight-time"),
       state: said("#next-flight-state"),
       kind: document.getElementById("next-flight")?.dataset.verdict,
-      green: document.querySelector("#next-flight strong")?.classList.contains("text-success"),
+      green: !!document.querySelector("header .text-success"),
     };
   });
 const settle = (page: Page) => page.waitForTimeout(400);
@@ -206,13 +229,13 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
     await closeBrowser(driven);
     server?.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   const flow = (name: string, body: () => Promise<void>) => test(name, body, 40_000);
 
   describe("an answer found", () => {
-    flow("a yes takes the opening's place, green, with the row, and is one view", async () => {
-      setAssignmentFetcher(async () => on("N602UX", { departure_time: NEXT + 600 }));
+    flow("a yes takes the opening's place with the row, in no color, and is one view", async () => {
+      setAssignmentFetcher(async () => on("N602UX", { departure_time: RETIMED }));
       const fn = flight();
       const t = await open(fn);
       try {
@@ -220,7 +243,8 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
         const r = await read(t.page);
         expect(r.opening).toStartWith(`Yes for ${fn} from DEN to EWR on `);
         expect(r.opening).toContain(": it is assigned N602UX, an E175 with Starlink Wi-Fi.");
-        expect(r).toMatchObject({ kind: "yes", green: true, state: "N602UX · E175 · Starlink" });
+        expect(r).toMatchObject({ kind: "yes", green: false, state: "N602UX · E175 · Starlink" });
+        expect(r.word).toBe("Yes");
         expect(r.link).toStartWith("See ");
         expect(r.time).not.toContain("about");
         expect(asked).toHaveLength(1);
@@ -307,7 +331,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
       }
     );
 
-    flow("a no comes first and in no green; the later day's yes stays behind it", async () => {
+    flow("a no comes first; the later day's yes stays behind it", async () => {
       setAssignmentFetcher(async () => on("N2846U"));
       const fn = flight();
       const t = await open(fn, { width: 1280 });
@@ -317,6 +341,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
         expect(r.opening).toStartWith(`No for ${fn} from DEN to EWR on `);
         expect(r.opening).toContain("N2846U, a 777 with Panasonic Wi-Fi, not Starlink.");
         expect(r).toMatchObject({ kind: "no", green: false, state: "N2846U · 777 · Panasonic" });
+        expect(r.word).toBe("No");
         const yes = r.opening?.indexOf("with Starlink Wi-Fi") ?? -1;
         if (yes >= 0) expect(yes).toBeGreaterThan(r.opening?.indexOf("not Starlink.") ?? 0);
         await settle(t.page);
@@ -338,6 +363,48 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
         await found(t.page);
         expect(await t.page.evaluate(() => document.activeElement?.id)).toBe("check-unheld-date");
         expect(await t.page.getAttribute("#check-unheld-date", "href")).toBe(href);
+      } finally {
+        await t.close();
+      }
+    });
+  });
+
+  describe("the day beside each answer", () => {
+    const named = (page: Page) =>
+      page.evaluate(() =>
+        [...document.querySelectorAll("#flight-days [data-day]")].map((el) => el.textContent)
+      );
+    // Noon in Denver on NEXT's day, whatever hour the test runs at.
+    const date = airportLocalDate("DEN", NEXT) ?? "";
+    const noon = [18, 19]
+      .map((h) => Date.parse(`${date}T${h}:00:00Z`) / 1000)
+      .find((t) =>
+        new Date(t * 1000)
+          .toLocaleTimeString("en-US", { timeZone: "America/Denver" })
+          .startsWith("12")
+      );
+    const clock = noon ?? 0;
+
+    flow("is today and tomorrow, and still true after midnight", async () => {
+      setAssignmentFetcher(async () => on(null));
+      const t = await open(flight(), { zone: "America/Denver", clock });
+      try {
+        expect(await named(t.page)).toEqual(["Today", "Tomorrow"]);
+        await t.page.clock.fastForward("13:00:00");
+        expect(await named(t.page)).toEqual(["Yesterday", "Today"]);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("is the weekday where the reader's date is another than the airport's", async () => {
+      setAssignmentFetcher(async () => on(null));
+      const t = await open(flight(), { zone: "Asia/Tokyo", clock });
+      try {
+        const said = await named(t.page);
+        expect(said).toHaveLength(2);
+        for (const day of said) expect(day).toMatch(/^[A-Z][a-z]+day$/);
+        expect(said).not.toContain("Today");
       } finally {
         await t.close();
       }
@@ -379,14 +446,83 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
       }
     }
 
+    // At the one width where the row's time only just takes, or misses, a second
+    // line: there any change of its length shows, in any font, on any date.
+    for (const [what, leaves, found, maybeOff] of [
+      ["“about” goes, and the time just missed the line before", "1:55 PM", "1:55 PM", false],
+      ["a wider time comes, and the old one just fitted", "1:10 PM", "12:40 PM", true],
+    ] as const) {
+      flow(`${what}: the time stays on its line`, async () => {
+        const date = airportLocalDate("DEN", now) ?? "";
+        const at = (time: string) => {
+          const [h, m] = time.split(/\D/).map(Number);
+          return zonedWallTimeSec(date, ((h % 12) + 12) * 60 + m, "America/Denver");
+        };
+        const clock = at("12:00 PM");
+        setSystemTime(new Date(clock * 1000));
+        const go = hold();
+        const contexts: Opened[] = [];
+        const opened = async (by: Browser, width: number) => {
+          const t = await open(fn, { by, width, clock });
+          contexts.push(t);
+          return t.page;
+        };
+        const row = (page: Page) =>
+          page.evaluate(() => {
+            const time = document.getElementById("next-flight-time");
+            const line = time?.parentElement?.parentElement?.getBoundingClientRect();
+            const top = time?.getBoundingClientRect().top ?? 0;
+            return {
+              said: time?.textContent?.replace(/ M[SD]T$/, ""),
+              second: top > (line?.top ?? 0) + 10,
+            };
+          });
+        const fn = flight(at(leaves));
+        if (maybeOff) {
+          const leg = { origin: "DEN", destination: "EWR", departure_time: at(leaves) } as const;
+          const off = { ...leg, arrival_time: at(leaves) + 3 * 3600, cancelled: true } as const;
+          noteLookupCancellations(db, ["UA"], fn, [off], clock - 600);
+          db.query("UPDATE cancelled_departures SET confirmed_at = 0").run();
+        }
+        setAssignmentFetcher(async () => on("N2846U", { departure_time: at(found) }));
+        try {
+          const plain = await opened(driven, 480);
+          let width = 480;
+          while (width > 320 && !(await row(plain)).second) {
+            await plain.setViewportSize({ width: --width, height: 844 });
+          }
+          expect(width).toBeGreaterThan(320);
+          const page = await opened(browser, maybeOff ? width + 1 : width);
+          await looking(page);
+          const second = !maybeOff;
+          expect(await row(page)).toEqual({ said: maybeOff ? leaves : `about ${leaves}`, second });
+          const before = await below(page);
+          go();
+          await page.waitForFunction(() =>
+            /^No for/.test(document.getElementById("next-flight")?.textContent ?? "")
+          );
+          await settle(page);
+          expect(await row(page)).toEqual({ said: found, second });
+          expect(await below(page)).toEqual(before);
+        } finally {
+          go();
+          setSystemTime();
+          for (const t of contexts) await t.close();
+        }
+      });
+    }
+
     flow("a phone turned on its side gets no empty room under the answer", async () => {
       setAssignmentFetcher(async () => on("N602UX"));
       const t = await open(flight());
       try {
         await found(t.page);
         const held = () =>
-          t.page.evaluate(() => document.querySelectorAll('[style*="min-height"]').length);
-        expect(await held()).toBe(3);
+          t.page.evaluate(
+            () => document.querySelectorAll('[style*="height"], [style*="width"]').length
+          );
+        // The day's line, the opening, the caveat, the departure's row and its time.
+        expect(await held()).toBe(5);
         await t.page.setViewportSize({ width: 844, height: 390 });
         await settle(t.page);
         expect(await held()).toBe(0);
@@ -457,7 +593,10 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
         const t = await open(fn);
         try {
           await looking(t.page);
-          expect({ ...(await read(t.page)), note: sent.note }).toEqual(sent);
+          const meanwhile = await read(t.page);
+          expect(sent.word).toMatch(/^About \d+% chance$/);
+          expect(meanwhile.word).toBe("Looking it up…");
+          expect({ ...meanwhile, note: sent.note, word: sent.word }).toEqual(sent);
           go();
           await t.page.waitForFunction(
             (words) => document.getElementById("next-flight-note")?.textContent !== words,
@@ -559,6 +698,28 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
         }
       });
     }
+
+    flow("a look-up that names no plane leaves it at that, with no chance beside it", async () => {
+      const go = hold();
+      setAssignmentFetcher(async () => on(null));
+      const fn = flight();
+      const leg = { origin: "DEN", destination: "EWR", departure_time: NEXT } as const;
+      const off = { ...leg, arrival_time: NEXT + 3 * 3600, cancelled: true } as const;
+      noteLookupCancellations(db, ["UA"], fn, [off], now - 600);
+      db.query("UPDATE cancelled_departures SET confirmed_at = 0").run();
+      const t = await open(fn);
+      try {
+        await looking(t.page);
+        go();
+        await settle(t.page);
+        const r = await read(t.page);
+        expect(r.word).toBe("May be cancelled");
+        expect(r.opening).toContain(" may be cancelled. ");
+        expect(r.note).not.toBe(LOOKING);
+      } finally {
+        await t.close();
+      }
+    });
   });
 
   describe("who asks", () => {

@@ -5,21 +5,39 @@
 import React, { type ReactNode } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import type { SiteConfig } from "../../airlines/registry";
+import { toIata } from "../../utils/airport-code";
 import { airportWithCode, routePlaceNames } from "../../utils/airport-places";
-import { routePlannerPath } from "../../utils/airport-renames";
-import { airportTimezone } from "../../utils/airport-tz";
+import { onDay, routePlannerPath } from "../../utils/airport-renames";
+import { airportTimezone, departureDay } from "../../utils/airport-tz";
 import { Chip, LINK, Section, StatInline } from "../layout";
 import { countSentence, followSentence } from "../outlook-copy";
+import { flightsWeighed } from "../route-flights-copy";
 import { tailHref, tailOrRowHref } from "../tail-link";
-import { fmt, formatDuration, shortDate, zonedDeparture } from "../ui/format";
+import { fmt, formatDuration, shortDate, zonedDeparture, zonedIsoDate } from "../ui/format";
 import { unheldDateHref } from "./firm-lead";
 import { LatestFlights } from "./latest-flights";
+import { pageRoute } from "./page-leg";
 import { sightingsHistory } from "./sightings";
-import type { FlightFacts, FlightUpcomingDeparture, UnheldDeparture } from "./types";
+import type {
+  FlightFacts,
+  FlightRouteFact,
+  FlightUpcomingDeparture,
+  UnheldDeparture,
+} from "./types";
 
-function lastSeenLabel(sec: number | null): string | null {
+/**
+ * The day of a row's newest evidence, YYYY-MM-DD. A departure has its own
+ * (`last_seen_on`). The hour a schedule was read has the UTC day or the departure
+ * airport's, whichever is earlier: on an evening in the United States UTC is
+ * already at tomorrow, and from noon UTC so is Majuro.
+ */
+function lastSeenDay(r: FlightRouteFact): string | null {
+  const sec = r.last_seen_at;
   if (!sec || sec * 1000 > Date.now()) return null;
-  return `last seen ${shortDate(sec)}`;
+  if (r.last_seen_on) return r.last_seen_on;
+  const utcDay = zonedIsoDate(sec, "UTC");
+  const airportDay = departureDay(toIata(r.departure_airport), sec);
+  return airportDay < utcDay ? airportDay : utcDay;
 }
 
 export function FlightFactBlocks({
@@ -28,6 +46,8 @@ export function FlightFactBlocks({
   scheduledOnDate,
   latestShown = false,
   latestOdds,
+  day = null,
+  account = null,
 }: {
   site: SiteConfig;
   flight: FlightFacts;
@@ -36,6 +56,12 @@ export function FlightFactBlocks({
   latestShown?: boolean;
   /** The odds for other dates, where the opening left them to that list. */
   latestOdds?: ReactNode;
+  /** The day the page answers for, unless it's over: links to the route and to
+   * its other flights keep it. */
+  day?: string | null;
+  /** The whole account of the aircraft behind the odds, where the opening gave
+   * the short one (brief.ts). */
+  account?: ReactNode;
 }) {
   const fn = flight.flightNumber;
   const flown = flight.starlinkFlown ?? null;
@@ -43,12 +69,29 @@ export function FlightFactBlocks({
     flight.observedTotal > 0 ||
     flight.aircraftTypes.length > 0 ||
     flight.lastStarlink !== null ||
-    flown !== null;
+    flown !== null ||
+    !!account;
   const pred = flight.prediction;
   const modelled = !!pred && pred.n_observations > 0;
   const checked = flight.observedTotal > 0;
   const last = flight.lastStarlink;
+  // Our checks name the number and not the flight.
+  const together =
+    checked && (flight.covers?.length ?? 0) > 1
+      ? ` ${flight.aircraftSite ? "The sightings" : "The checks"} count every route of ${fn} together.`
+      : "";
   const sightings = sightingsHistory(flight);
+  const routes = flight.routesFlown ?? flight.routes;
+  const seenOn = routes.map(lastSeenDay);
+  // The newest of the rows' own days, so the line can't be a day off them.
+  const quietSince =
+    flight.notObservedSince && !scheduledOnDate && routes === flight.routes
+      ? seenOn
+          .filter((d) => d !== null)
+          .sort()
+          .at(-1)
+      : null;
+  const siblingsOn = pageRoute(flight);
   const outlook = flight.typeOutlook ?? null;
   // A departure we have no answer for takes its place in the list, so the
   // list never reads as if the number's next flight were the first one held.
@@ -70,6 +113,7 @@ export function FlightFactBlocks({
                   fn={fn}
                   d={row.unheld}
                   next={row.unheld === flight.unheld?.[0]}
+                  state={flight.daySaid?.[unheldDateHref(fn, row.unheld)]?.found?.row.state}
                 />
               ) : (
                 <HeldRow key={`${row.held.tail_number}-${row.at}`} site={site} u={row.held} />
@@ -82,12 +126,21 @@ export function FlightFactBlocks({
       {hasHistory && (
         <Section title={`${fn} Starlink history`}>
           <div className="space-y-2 text-sm leading-relaxed text-secondary">
-            {sightings && <p>{sightings}</p>}
+            {sightings && <p>{sightings + together}</p>}
             {!sightings && (modelled || checked) && (
               <p>
                 {modelled && (
                   <>
-                    Based on <StatInline n={pred?.n_observations ?? 0} /> recent flights
+                    Based on{" "}
+                    {pred.n_planned ? (
+                      flightsWeighed(pred.n_observations, pred.n_planned)
+                    ) : (
+                      <>
+                        <StatInline n={pred.n_observations} /> {pred.old ? "older" : "recent"}{" "}
+                        flight
+                        {pred.n_observations === 1 ? "" : "s"}
+                      </>
+                    )}
                     {checked ? "; " : "."}
                   </>
                 )}
@@ -103,7 +156,7 @@ export function FlightFactBlocks({
                         {shortDate(last.checked_at)})
                       </>
                     ) : null}
-                    .
+                    .{together}
                   </>
                 )}
               </p>
@@ -145,6 +198,14 @@ export function FlightFactBlocks({
                 {countSentence(outlook.outlook, `${outlook.airline} ${outlook.short}s`)}{" "}
                 {followSentence(outlook.outlook, outlook.airline, outlook.now)}
               </p>
+            )}{" "}
+            {account && (
+              <details data-account="">
+                <summary className="cursor-pointer py-1">
+                  How we worked out the answer above
+                </summary>
+                <p className="mt-1">{account}</p>
+              </details>
             )}
           </div>
         </Section>
@@ -155,22 +216,23 @@ export function FlightFactBlocks({
           site={site}
           fn={fn}
           flights={flight.latestFlights}
+          covers={flight.covers}
+          asked={flight.coversAsked}
           belowOdds={false}
           odds={latestOdds}
           nowSec={Math.floor(Date.now() / 1000)}
         />
       )}
 
-      {flight.routes.length > 0 && (
+      {routes.length > 0 && (
         <Section title={`Routes ${fn} flies`}>
-          {flight.notObservedSince && !scheduledOnDate ? (
-            <p className="mb-3 text-sm text-muted">
-              Last seen {shortDate(flight.notObservedSince)}.
-            </p>
+          {quietSince ? (
+            <p className="mb-3 text-sm text-muted">Last seen {shortDate(quietSince)}.</p>
           ) : null}{" "}
           <ul className="divide-y divide-subtle text-sm">
-            {flight.routes.map((r) => {
-              const lastSeen = lastSeenLabel(r.last_seen_at);
+            {routes.map((r, i) => {
+              const seenDay = seenOn[i];
+              const lastSeen = seenDay && shortDate(seenDay);
               const places = routePlaceNames(r.departure_airport, r.arrival_airport);
               return (
                 <React.Fragment key={`${r.departure_airport}-${r.arrival_airport}`}>
@@ -183,14 +245,18 @@ export function FlightFactBlocks({
                         ) : null}
                       </div>{" "}
                       {places && <div className="text-secondary">{places}</div>}{" "}
-                      <div className="text-muted">
-                        Seen {fmt(r.times)} time{r.times === 1 ? "" : "s"}
-                        {lastSeen ? ` · ${lastSeen}` : ""}
-                      </div>
+                      {r.times ? (
+                        <div className="text-muted">
+                          Seen {fmt(r.times)} time{r.times === 1 ? "" : "s"}
+                          {lastSeen ? ` · last seen ${lastSeen}` : ""}
+                        </div>
+                      ) : lastSeen ? (
+                        <div className="text-muted">Last seen {lastSeen}</div>
+                      ) : null}
                     </div>{" "}
                     {r.linkable ? (
                       <a
-                        href={routePlannerPath(r.departure_airport, r.arrival_airport)}
+                        {...onDay(routePlannerPath(r.departure_airport, r.arrival_airport), day)}
                         className="shrink-0 whitespace-nowrap text-accent hover:underline"
                       >
                         Plan this route
@@ -216,13 +282,15 @@ export function FlightFactBlocks({
         </Section>
       )}
 
-      {flight.siblings.length > 0 && flight.routes[0] && (
-        <Section
-          title={`Other ${flight.routes[0].departure_airport} → ${flight.routes[0].arrival_airport} flights`}
-        >
+      {flight.siblings.length > 0 && siblingsOn && (
+        <Section title={`Other ${siblingsOn.origin} → ${siblingsOn.destination} flights`}>
           <div className="flex flex-wrap gap-2">
             {flight.siblings.map((s) => (
-              <Chip key={s} href={`/check-flight/${s}`}>
+              <Chip
+                key={s}
+                href={`/check-flight/${s}${day ? `/${day}` : ""}`}
+                rel={day ? "nofollow" : undefined}
+              >
                 {s}
               </Chip>
             ))}
@@ -265,9 +333,9 @@ function HeldRow({ site, u }: { site: SiteConfig; u: FlightUpcomingDeparture }) 
           </div>
         </div>{" "}
         <span
-          className={`shrink-0 whitespace-nowrap ${u.starlink ? "text-success" : "text-muted"}`}
+          className={`shrink-0 whitespace-nowrap ${u.probably || u.likely ? "text-secondary" : u.starlink ? "text-success" : "text-muted"}`}
         >
-          {u.starlink ? "Starlink" : u.wifiLabel}
+          {u.wifiLabel}
         </span>
       </li>{" "}
     </>
@@ -278,9 +346,12 @@ function UnheldRow({
   fn,
   d,
   next,
+  state,
 }: {
   fn: string;
   d: UnheldDeparture;
+  /** What that day's page has settled of its plane. */
+  state?: string;
   /** The departure the page opens with: its look-up fills this row in too. */
   next: boolean;
 }) {
@@ -298,25 +369,28 @@ function UnheldRow({
             <div className="text-primary">
               {d.origin} → {d.destination}
               <span className="text-secondary">
-                {" · "}
-                <span id={next ? "next-flight-time" : undefined}>
-                  {d.scheduled ? when.full : `${when.day}, about ${when.time}`}
+                {` · ${when.day}, `}
+                {/* One box in the line: its look-up changes the words and not where
+                    the line breaks. */}
+                <span id={next ? "next-flight-time" : undefined} className="inline-block">
+                  {d.scheduled ? when.time : `about ${when.time}`}
                 </span>
               </span>
             </div>
           )}{" "}
           <div id={next ? "next-flight-state" : undefined} className="text-muted">
-            {d.cancelled
-              ? d.cancelled.confirmed
-                ? "Listed as cancelled"
-                : "May be cancelled"
-              : d.named
-                ? "An aircraft is on record: see that date"
-                : d.origin === null
-                  ? "No schedule, route or aircraft on record yet"
-                  : d.scheduled
-                    ? "No aircraft on record yet"
-                    : "No schedule or aircraft on record yet"}
+            {state ??
+              (d.cancelled
+                ? d.cancelled.confirmed
+                  ? "Listed as cancelled"
+                  : "May be cancelled"
+                : d.named
+                  ? "An aircraft is on record: see that date"
+                  : d.origin === null
+                    ? "No schedule, route or aircraft on record yet"
+                    : d.scheduled
+                      ? "No aircraft on record yet"
+                      : "No schedule or aircraft on record yet")}
           </div>
         </div>{" "}
         <a
@@ -353,7 +427,7 @@ function StarlinkFlownLine({
       ) : (
         tail
       )}
-      {`, ${what} with Starlink, flew ${flown.flightNumber} on ${shortDate(flown.depDate)}.`}
+      {`, ${what} ${flown.likely ? "that likely has Starlink (listed, not confirmed)" : "with Starlink"}, flew ${flown.flightNumber} on ${shortDate(flown.depDate)}.`}
     </p>
   );
 }

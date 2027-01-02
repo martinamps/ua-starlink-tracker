@@ -1,3 +1,6 @@
+import { type AircraftTiming, dateInvites } from "../../airlines/aircraft-timing";
+import { PARTNER_TOO, partnerOddsNote, partnerWifi } from "../../airlines/partner-numbers";
+import { unixNow } from "../../database/sql/windows";
 import type { AnswerKind } from "../../observability/view-words";
 import {
   bandLabel,
@@ -7,8 +10,11 @@ import {
   flightShare,
   fmt,
   longDate,
+  longMonth,
   lowerFirst,
+  oddsWithRest,
   probLabel,
+  probPhrase,
   probTier,
   shareLabel,
   sharePhrase,
@@ -17,6 +23,7 @@ import {
 import { PROB_TIER_TONE, type Tone } from "../ui/tone-classes";
 import { sightingsAnswer } from "./sightings";
 import type { FlightFacts } from "./types";
+import { unseenLead, unseenRouteLead, unseenRouteRest } from "./unseen";
 
 /** The undated answer in the page's sentence, and the same answer as a figure
  * for the share picture. One branch each, so the two cannot disagree. */
@@ -36,18 +43,39 @@ export interface UsualAnswer {
   basis: "flight_history" | "aircraft" | "band" | "checks" | "estimate" | "none";
 }
 
+/** The word on partners beside a figure of this number's own flights. */
+export const oddsPartnerNote = (flight: FlightFacts): string | null =>
+  flight.prediction?.n_observations ? partnerOddsNote(flight.flightNumber) : null;
+
 const QUESTION = "Does this flight have Starlink?";
+
+/** What a type rule says of a number we haven't seen lately. */
+const ifItStillFlies = (band: string) =>
+  `If it still flies, it's on ${band} aircraft, and every one has Starlink.`;
 
 /** How often this flight gets Starlink, number first. Prefers the model's
  * number (the one the API and MCP quote) over the raw check tally. */
 export function usualAnswer(flight: FlightFacts): UsualAnswer {
   const fn = flight.flightNumber;
   const pred = flight.prediction;
+  const gone = flight.unseenRoute;
+  if (gone) {
+    return {
+      sentence: `${unseenRouteLead(fn, gone, unixNow())}. ${unseenRouteRest(gone, null)}`,
+      figure: "Not sure yet",
+      caption: QUESTION,
+      tone: "neutral",
+      kind: "unknown",
+      basis: "none",
+    };
+  }
   if (pred && pred.n_observations > 0) {
     return {
-      sentence: `${capitalize(flightShare(pred.probability, fn))}.`,
+      sentence: pred.rest
+        ? oddsWithRest(pred.probability, fn, pred.rest)
+        : `${capitalize(flightShare(pred.probability, fn))}.`,
       figure: probLabel(pred.probability),
-      caption: "Starlink odds, from recent flights",
+      caption: pred.rest ? "Starlink odds" : "Starlink odds, from recent flights",
       tone: PROB_TIER_TONE[probTier(pred.probability)],
       kind: "likely",
       basis: "flight_history",
@@ -57,6 +85,16 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
   if (rule?.aircraft) return aircraftAnswer(flight.airlineName, rule.aircraft, rule);
   if (rule && rule.probability !== null) {
     const band = bandLabel(rule.label);
+    if (rule.unseen) {
+      return {
+        sentence: `${unseenLead(fn, rule.unseen, unixNow())}. ${ifItStillFlies(band)}`,
+        figure: "Not sure yet",
+        caption: QUESTION,
+        tone: "neutral",
+        kind: "unknown",
+        basis: "band",
+      };
+    }
     if (rule.probability >= 1) {
       return {
         sentence: `Yes: ${fn} flies ${band} aircraft, and every one has Starlink.`,
@@ -108,9 +146,11 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
   // estimate and sentence the dated answer gives, labelled as ours.
   if (pred) {
     return {
-      sentence: coldEstimate(pred.probability, pred.method, fn),
+      sentence: pred.rest
+        ? oddsWithRest(pred.probability, fn, pred.rest)
+        : coldEstimate(pred.probability, pred.method, fn),
       figure: flightLabel(pred.probability, pred.n_observations),
-      caption: "Our estimate for a new flight number",
+      caption: pred.rest ? "Starlink odds" : "Our estimate for a new flight number",
       tone: PROB_TIER_TONE[probTier(pred.probability)],
       kind: "likely",
       basis: "estimate",
@@ -129,6 +169,15 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
 /** The page's standing answer is its flight-number band's share, which every
  * number in the band shares, not anything of this flight's own. */
 export const answersByBand = (flight: FlightFacts): boolean => usualAnswer(flight).basis === "band";
+
+/**
+ * A figure made from the aircraft on this number, in words. A chance, as the
+ * dated page words the same figure, not a share of the aircraft that fly it:
+ * days with no known aircraft are priced by the airline's chart, so a number
+ * seen with Starlink on half its known departures can read 22%.
+ */
+export const aircraftChance = (p: number, fn: string): string =>
+  `The chance of Starlink on ${fn} is ${sharePhrase(p)}`;
 
 /** The answer the aircraft on this number decided: the airline's own count
  * for its type as the figure, never a yes or no the count can't carry. */
@@ -160,7 +209,11 @@ function aircraftAnswer(
   return {
     sentence,
     figure: shareLabel(probability),
-    caption: "Of the aircraft that fly it have Starlink",
+    // A chance and no share of the aircraft that fly it (aircraftChance).
+    caption:
+      probability > 0 && probability < 1
+        ? "Chance of Starlink on this flight"
+        : "Of the aircraft that fly it have Starlink",
     tone: PROB_TIER_TONE[probTier(probability)],
     kind: probability >= 1 ? "yes" : probability <= 0 ? "no" : "likely",
     basis: "aircraft",
@@ -179,19 +232,25 @@ export const typeSettled = (flight: FlightFacts) =>
 
 /** A sentence carried on after a colon. One that opens with the airline's name
  * (the CRJ450 route note: "United named this route…") keeps its capital. */
-const midLine = (sentence: string, names: readonly string[]) =>
+export const midLine = (sentence: string, names: readonly string[]) =>
   names.some((n) => sentence.startsWith(`${n} `)) ? sentence : lowerFirst(sentence);
 
 /** The flight has a number to quote for other dates, not just "no history yet". */
 const hasUsualFigure = (flight: FlightFacts) =>
   !!flight.prediction?.n_observations || !!flight.typeRule || flight.observedTotal > 0;
 
+const joined = (...sentences: Array<string | null>) => sentences.filter(Boolean).join(" ");
+
 /** "On other dates: about 12% Starlink odds…", beside an answer for one date;
  * null with nothing to say of the others. `names`: the airline's. */
 export const otherDatesLine = (flight: FlightFacts, names: readonly string[]): string | null =>
   !typeSettled(flight) && hasUsualFigure(flight)
-    ? `On other dates: ${midLine(usualSummary(flight), names)}`
+    ? joined(`On other dates: ${midLine(usualSummary(flight), names)}`, oddsPartnerNote(flight))
     : null;
+
+/** A sentence of the undated odds, with what a move of many numbers did to them. */
+export const withLeftNote = (flight: FlightFacts, sentence: string | null) =>
+  sentence && joined(sentence, flight.leftNote ?? null);
 
 /** " from DEN to ORD", or nothing: the leg that priced the odds. */
 const legWords = (leg: FlightFacts["oddsLeg"]) =>
@@ -212,5 +271,74 @@ export function undatedOpening(flight: FlightFacts, nowSec: number): string {
   const pred = flight.prediction;
   const day = longDate(nowSec);
   if (usual.basis !== "flight_history" || !pred || !day) return usual.sentence;
-  return `As of ${day}, ${flight.airlineName} flight ${flight.flightNumber}${legWords(flight.oddsLeg)} has ${flightShare(pred.probability, flight.flightNumber)}.`;
+  const odds = pred.rest
+    ? `${probPhrase(pred.probability)} Starlink odds. ${pred.rest}`
+    : `${flightShare(pred.probability, flight.flightNumber)}.`;
+  return `As of ${day}, ${flight.airlineName} flight ${flight.flightNumber}${legWords(flight.oddsLeg)} has ${odds}${flight.leftNote ? ` ${flight.leftNote}` : ""}`;
+}
+
+/**
+ * The undated page's search description: the usual answer, never the next
+ * departure's. A search engine may show it for weeks, so it names no one
+ * flight's day or plane, opens with no yes or no that a swap or a new delivery
+ * could undo, and gives the month its figure is from. The rules and figures are
+ * usualAnswer's. `max`: the invitation shortens until the whole of it fits.
+ */
+export function usualDescription(
+  flight: FlightFacts,
+  timing: AircraftTiming,
+  shortName: string,
+  nowSec: number,
+  max: number
+): string {
+  const said = lastingAnswer(flight, nowSec);
+  // A date brings a partner's flight no answer, so none is asked for.
+  if (flight.typeRule?.partner) return said;
+  // On a number partners fly too, that comes before how to use the site.
+  const more = oddsPartnerNote(flight) ? [PARTNER_TOO] : dateInvites(timing, shortName);
+  const whole = more.map((sentence) => `${said} ${sentence}`);
+  return whole.find((d) => d.length <= max) ?? said;
+}
+
+function lastingAnswer(flight: FlightFacts, nowSec: number): string {
+  const fn = flight.flightNumber;
+  const month = longMonth(nowSec);
+  const inMonth = (sentence: string) => `${sentence.replace(/\.$/, "")}, as of ${month}.`;
+  const usual = usualAnswer(flight);
+  const { prediction: pred, typeRule: rule } = flight;
+  if (usual.basis === "flight_history" && pred) {
+    return inMonth(
+      `${flight.airlineName} flight ${fn}${legWords(flight.oddsLeg)} has ${flightShare(pred.probability, fn)}`
+    );
+  }
+  if (usual.basis === "aircraft" && rule) {
+    if (rule.partner) return partnerWifi(fn);
+    // The page's whole account of the aircraft runs past any description.
+    if (rule.probability === null)
+      return `Starlink on ${fn} depends on the aircraft that flies it.`;
+    // Never a bare 0%: it reads as a verdict on every date to come.
+    return inMonth(
+      rule.probability <= 0
+        ? `${fn} usually flies aircraft without Starlink`
+        : aircraftChance(rule.probability, fn)
+    );
+  }
+  if (usual.basis === "band" && rule) {
+    const band = bandLabel(rule.label);
+    if (rule.unseen) {
+      // The day it was last seen dates it.
+      return `${unseenLead(fn, rule.unseen, nowSec)}. ${ifItStillFlies(band)}`;
+    }
+    // "Usually": the number implies the type, and a swap can bring another.
+    if (typeSettled(flight)) {
+      return inMonth(
+        `${fn} usually flies ${band} aircraft, ${usual.kind === "yes" ? "and every one has" : "which don't have"} Starlink`
+      );
+    }
+    // The airline's own chart brings its own date.
+    if (rule.fleetWide?.per) return usual.sentence;
+  }
+  // The records' own month dates it.
+  if (usual.basis === "estimate" && pred?.rest) return usual.sentence;
+  return inMonth(usual.sentence);
 }

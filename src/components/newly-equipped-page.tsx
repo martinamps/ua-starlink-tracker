@@ -1,7 +1,9 @@
 import { aircraftName } from "../airlines/aircraft-families";
 import { marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
+import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
 import { firstReadNote } from "../database/first-read";
+import { listingNote, listingReadNote } from "../database/listing-note";
 import {
   likelyShopExitOf,
   shopExitDay,
@@ -17,7 +19,7 @@ import type {
   RecentInstall,
   ReportedInstall,
 } from "../types";
-import { reportedClause, takenBackSentences } from "../utils/reported-reason";
+import { panelClause, takenBackSentences } from "../utils/reported-reason";
 import { PROVIDER_LABEL } from "./fleet/providers";
 import type { Link } from "./layout";
 import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
@@ -31,13 +33,26 @@ import {
 } from "./shop-exit-timeline";
 import { tailHref } from "./tail-link";
 import { fmt, monthDay, shortDate } from "./ui/format";
+import { LIKELY_LABEL } from "./ui/listed-doubt";
+
+export interface ReportedWord {
+  word: string;
+  /** Said in place of the row's own reason. */
+  why?: string;
+}
 
 interface NewlyEquippedPageProps {
   site: SiteConfig;
   installs: RecentInstall[];
+  /** Tails of `installs` that our list alone counts (listOnlyOf). */
+  likelyTails?: readonly string[];
   /** Sheet listings our own check has not confirmed. Rendered apart from
    * `installs` and never counted; empty on every tenant without a sheet. */
   reported?: ReportedInstall[];
+  /** By tail, the word that plane's own page answers with (tailWord), and the
+   * hangar note that leads it there: the panel's rows open with them, so a row
+   * and its page never part. */
+  reportedWords?: Record<string, ReportedWord>;
   /** United planes seen leaving a fit line that no list names yet: likely,
    * never counted, and apart from both lists (getLikelyShopExits). */
   likely?: LikelyShopExitRow[];
@@ -102,8 +117,10 @@ export function listedNotYetVerified(install: RecentInstall): boolean {
   return install.tier === "listed" && !!cfg && verifierReadsWifi(cfg);
 }
 
-/** What the mark means, for a row that carries no first-read note of its own. */
-export function listedNote(site = "united.com"): string {
+/** What the mark means, for a row that carries no first-read note of its own:
+ * the sheet's listing with its date, where the count rests on one. */
+export function listedNote(site = "united.com", since?: number | null): string {
+  if (since != null) return listingNote(since || null, site);
   return `Listed with Starlink and in our count. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
 }
 
@@ -113,16 +130,20 @@ export const SHOP_EXIT_DATE_NOTE =
 
 /** What a row's date is, for every row: the listing's day, whichever source
  * listed it, and often days before our own check read Starlink on it. */
-export const FOUND_DATE_NOTE = "Dates are the day each aircraft joined our list.";
+export const FOUND_DATE_NOTE =
+  "Dates are the day each aircraft joined our list, which can be before or after its antenna went on.";
 
 function InstallRow({
   site,
   install,
+  likely,
   first,
   airlineName,
 }: {
   site: SiteConfig;
   install: RecentInstall;
+  /** Our list alone counts it. */
+  likely: boolean;
   first?: FirstFlight;
   airlineName: string;
 }) {
@@ -144,7 +165,11 @@ function InstallRow({
         <TailName site={site} row={install} tone="text-accent" />
         <span className="text-xs text-secondary">{aircraftName(install.Aircraft)}</span>
         {operator && <span className="text-xs text-muted hidden sm:inline">{operator}</span>}
-        {listed && <span className="text-xs text-secondary">{PROVIDER_LABEL.starlink_listed}</span>}
+        {(listed || likely) && (
+          <span className="text-xs text-secondary">
+            {listed ? PROVIDER_LABEL.starlink_listed : LIKELY_LABEL}
+          </span>
+        )}
         {found && (
           <span className="text-xs text-muted tabular-nums ml-auto">Found {shortDate(found)}</span>
         )}
@@ -159,8 +184,10 @@ function InstallRow({
         // the tail equipped, not when the antenna went on, so the true first
         // flight is often unknowable. Same wording the syndicated feed uses.
         <div className="text-xs text-muted mt-1">
-          First seen flying Starlink:{" "}
-          <span className="font-mono text-secondary">{firstFlightLabel(first)}</span>,{" "}
+          {listed || likely
+            ? "First flight we saw since the listing"
+            : "First seen flying Starlink"}
+          : <span className="font-mono text-secondary">{firstFlightLabel(first)}</span>,{" "}
           {monthDay(dayOf ? dayOf(first.departed_at) : first.departed_at)}
         </div>
       )}
@@ -174,7 +201,13 @@ function InstallRow({
         </div>
       ) : listed ? (
         <div className="text-xs text-muted mt-1">
-          {listedNote(AIRLINES[install.airline]?.verifySite)}
+          {install.listed_since != null && install.starlink_reads
+            ? listingReadNote(
+                install.listed_since || null,
+                install.starlink_reads,
+                AIRLINES[install.airline]?.verifySite
+              )
+            : listedNote(AIRLINES[install.airline]?.verifySite, install.listed_since)}
         </div>
       ) : null}
     </div>
@@ -189,8 +222,9 @@ export const REPORTED_PANEL_ROWS = 20;
 function ReportedRow({
   site,
   row,
+  answer = { word: "Not confirmed" },
   airlineName,
-}: { site: SiteConfig; row: ReportedInstall; airlineName: string }) {
+}: { site: SiteConfig; row: ReportedInstall; answer?: ReportedWord; airlineName: string }) {
   const operator = operatorLabel(row.OperatedBy, airlineName);
   return (
     <div
@@ -210,9 +244,11 @@ function ReportedRow({
         ) : null}
       </div>
       <div className="text-xs text-muted mt-1">
-        Not confirmed: {reportedClause(row)}
-        {row.observed_at ? `, last checked ${monthDay(row.observed_at)}` : ""}.
-        {takenBackSentences(row, AIRLINES[row.airline]?.verifySite)}
+        {answer.word}: {answer.why ?? panelClause(row, Date.now() / 1000)}
+        {row.observed_wifi && row.last_read_at && !answer.why
+          ? `, last checked ${monthDay(row.last_read_at)}`
+          : ""}
+        .{takenBackSentences(row, AIRLINES[row.airline]?.verifySite)}
       </div>
     </div>
   );
@@ -265,10 +301,15 @@ function LikelySection({ site, likely }: { site: SiteConfig; likely: LikelyShopE
   );
 }
 
+/** Planes on their first day on the sheet (listingsOnFirstDay): the newest find there is, so they lead the page. */
+export const FRESH_TITLE = "New on the community sheet";
+
 export default function NewlyEquippedPage({
   site,
   installs,
+  likelyTails = [],
   reported,
+  reportedWords = {},
   likely,
   airlines,
   firstFlights,
@@ -277,18 +318,49 @@ export default function NewlyEquippedPage({
   currentPath,
 }: NewlyEquippedPageProps) {
   const scopeCode = site.scope !== "ALL" ? site.scope : null;
-  const dek = scopeCode
-    ? `The latest ${AIRLINES[scopeCode].shortName} aircraft on our Starlink list, newest first.`
-    : "The latest aircraft on our Starlink lists across tracked airlines, newest first.";
   const grouped = airlines
     .map((a) => ({ cfg: a, rows: installs.filter((i) => i.airline === a.code) }))
     .filter((g) => g.rows.length > 0);
+  const firstLikely = installs.find((i) => likelyTails.includes(i.TailNumber));
+  // One cap for both lists: reportedWords (server/app.ts) covers these rows alone.
+  const shown = reported?.slice(0, REPORTED_PANEL_ROWS) ?? [];
+  const fresh = shown.filter((r) => r.first_day);
+  const held = shown.filter((r) => !r.first_day);
+  const more = (reported?.length ?? 0) - shown.length;
+  const reportedRow = (r: ReportedInstall) => (
+    <ReportedRow
+      site={site}
+      key={r.TailNumber}
+      row={r}
+      answer={reportedWords[r.TailNumber]}
+      airlineName={airlines.find((a) => a.code === r.airline)?.name ?? r.airline}
+    />
+  );
+  const dek = !scopeCode
+    ? "The latest aircraft on our Starlink lists across tracked airlines, newest first."
+    : fresh.length > 0
+      ? `${AIRLINES[scopeCode].shortName} aircraft new on the community sheet, then the latest on our Starlink list.`
+      : `The latest ${AIRLINES[scopeCode].shortName} aircraft on our Starlink list, newest first.`;
 
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title="Newly equipped aircraft" dek={dek}>
         <MonthAccountLinks months={accountMonths} />
       </PageHeader>
+
+      {fresh.length > 0 && (
+        <section className={SECTION}>
+          <div className={PANEL}>
+            <div className={EYEBROW}>{FRESH_TITLE}</div>
+            <p className="text-sm text-muted mb-3">
+              The community fleet sheet lists {fresh.length === 1 ? "this" : "these"} aircraft with
+              Starlink. {fresh.length === 1 ? "It is" : "They are"} not in our count yet: a listing
+              counts once it has stood for a full day and nothing speaks against it.
+            </p>
+            {fresh.map(reportedRow)}
+          </div>
+        </section>
+      )}
 
       <section className={SECTION}>
         <div className={PANEL}>
@@ -324,6 +396,7 @@ export default function NewlyEquippedPage({
                     site={site}
                     key={r.TailNumber}
                     install={r}
+                    likely={likelyTails.includes(r.TailNumber)}
                     first={firstFlights[r.TailNumber]}
                     airlineName={g.cfg.name}
                   />
@@ -334,6 +407,8 @@ export default function NewlyEquippedPage({
           <p className="text-xs text-muted mt-4">
             {FOUND_DATE_NOTE}
             {installs.some((i) => shopExitTimelineOf(i)) && <> {SHOP_EXIT_DATE_NOTE}</>}
+            {firstLikely &&
+              ` "Likely" marks an aircraft that is on our list and that we can't confirm: ${siteShowsAircraftNotWifi(AIRLINES[firstLikely.airline])}.`}
             {site.features.methodologyPage && (
               <>
                 {" "}
@@ -351,32 +426,22 @@ export default function NewlyEquippedPage({
         <section className={SECTION}>
           <div className={PANEL}>
             <div className={EYEBROW}>Reported, not yet confirmed</div>
-            {reported.length === 0 ? (
+            {held.length + more === 0 ? (
               <p className="text-sm text-muted">
-                None right now. When the community fleet sheet lists an aircraft with Starlink while
-                our own check of the airline's site holds a different reading of it, it shows here
-                until our check agrees.
+                None right now. An aircraft that the community fleet sheet lists with Starlink shows
+                here if it isn't in our count after its first day on the sheet.
               </p>
             ) : (
               <>
                 <p className="text-sm text-muted mb-3">
-                  The community fleet sheet lists these aircraft with Starlink, but our own check of
-                  the airline's site has not confirmed them: it reads something else, or has not
-                  read the plane since the listing. They are not in our count. An airline's site can
-                  take several days to show a new install; each one moves to the list above when our
-                  check agrees.
+                  The community fleet sheet lists these aircraft with Starlink. They are not in our
+                  count, and each row says why. An airline's site can take several days to show a
+                  new install. A plane moves to the list above once nothing holds it back.
                 </p>
-                {reported.slice(0, REPORTED_PANEL_ROWS).map((r) => (
-                  <ReportedRow
-                    site={site}
-                    key={r.TailNumber}
-                    row={r}
-                    airlineName={airlines.find((a) => a.code === r.airline)?.name ?? r.airline}
-                  />
-                ))}
-                {reported.length > REPORTED_PANEL_ROWS && (
+                {held.map(reportedRow)}
+                {more > 0 && (
                   <p className="text-sm text-secondary mt-3">
-                    And {fmt(reported.length - REPORTED_PANEL_ROWS)} more, all in{" "}
+                    And {fmt(more)} more, all in{" "}
                     <a href="/api/mismatches" className="text-accent hover:underline">
                       the full list
                     </a>
@@ -386,8 +451,7 @@ export default function NewlyEquippedPage({
                 <p className="text-xs text-muted mt-4">
                   Dates are when we first saw the listing on the sheet, which can be later than the
                   day it was added; "or earlier" marks a day when many listings reached us at once.
-                  A listing stays here for as long as the sheet keeps it and our check has not
-                  agreed.
+                  A listing stays here for as long as the sheet keeps it and we don't count it.
                 </p>
               </>
             )}

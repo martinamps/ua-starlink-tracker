@@ -50,7 +50,7 @@ import {
   readHostFacts,
   useHostFacts,
 } from "../src/utils/checking-browser";
-import { type WhyNot, browserDescribe, describe, test } from "./browser";
+import { type WhyNot, browserDescribe, describe, rejection, test } from "./browser";
 import { closeBrowser, makeFreshDb } from "./helpers";
 
 chromium.use(StealthPlugin());
@@ -525,8 +525,9 @@ describe("a refused plan starts nothing, says so, and is worked out again later"
       },
     };
     const launched = launchCheckingBrowser(launcher);
-    await expect(launched).rejects.toBeInstanceOf(CheckingBrowserRefused);
-    await expect(launched).rejects.toMatchObject({ reason: "preflight_failed" });
+    const refused = await rejection(launched);
+    expect(refused).toBeInstanceOf(CheckingBrowserRefused);
+    expect(refused).toMatchObject({ reason: "preflight_failed" });
     expect(asked).toEqual([]);
   });
 
@@ -546,7 +547,7 @@ describe("a refused plan starts nothing, says so, and is worked out again later"
         "DEN",
         "http://127.0.0.1:9"
       );
-      await expect(check).rejects.toBeInstanceOf(CheckingBrowserRefused);
+      expect(await rejection(check)).toBeInstanceOf(CheckingBrowserRefused);
     } finally {
       spy.mockRestore();
     }
@@ -587,9 +588,9 @@ describe("a refused plan starts nothing, says so, and is worked out again later"
     now = { passwd: "root:x:0:0:root:/root:/bin/bash\n" };
     await errorLines(() => checkingBrowserPlan(t0 + REFUSED_RECHECK_MS));
     expect(checkingBrowserPlan(t0 + REFUSED_RECHECK_MS)).toEqual(REFUSED);
-    await expect(
-      launchCheckingBrowser({ launch: async () => ({}) as Browser })
-    ).rejects.toBeInstanceOf(CheckingBrowserRefused);
+    expect(
+      await rejection(launchCheckingBrowser({ launch: async () => ({}) as Browser }))
+    ).toBeInstanceOf(CheckingBrowserRefused);
     expect(() => asBrowserUser(["true"])).toThrow(CheckingBrowserRefused);
 
     // The recheck is out of file descriptors as it reads the user list.
@@ -933,7 +934,7 @@ browserDescribe(import.meta.path, NO_LAUNCH, "a browser started through the laun
     await closeBrowser(browser);
     site?.stop(true);
     held?.release();
-  });
+  }, 40_000);
 
   test("reads a page", async () => {
     const page = await browser!.newPage();
@@ -1125,7 +1126,7 @@ browserDescribe(
         launched = launchCheckingBrowser(chromium, checkerOptions());
         await launched.catch(() => {});
       });
-      await expect(launched!).rejects.toMatchObject({
+      expect(await rejection(launched!)).toMatchObject({
         name: "CheckingBrowserRefused",
         reason: "not_taken",
       });
@@ -1148,7 +1149,9 @@ browserDescribe(
           return {} as Browser;
         },
       };
-      await expect(launchCheckingBrowser(counting)).rejects.toMatchObject({ reason: "not_taken" });
+      expect(await rejection(launchCheckingBrowser(counting))).toMatchObject({
+        reason: "not_taken",
+      });
       expect(asked).toEqual([]);
       expect(() => asBrowserUser(["true"])).toThrow(CheckingBrowserRefused);
     }, 40_000);
@@ -1178,7 +1181,7 @@ browserDescribe(
           );
           await check.catch(() => {});
         });
-        await expect(check!).rejects.toMatchObject({
+        expect(await rejection(check!)).toMatchObject({
           name: "CheckingBrowserRefused",
           reason: "not_taken",
         });

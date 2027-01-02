@@ -275,6 +275,7 @@ const OWN_ARITHMETIC: Record<string, string> = {
   "src/api/qatar-verdict.ts": "a schedule share as a lower bound, floored",
   "src/client/flight-search.ts": "flight odds as a lower bound, floored",
   "src/client/meter.ts": "a bar's CSS width",
+  "src/client/year-view.ts": "chart positions",
   "src/components/charts/cumulative-installs.tsx": "chart positions",
   "src/components/charts/rollout-math.ts": "chart positions",
   "src/database/database.ts": "the exact ratio stored in meta and FleetStats; a log line",

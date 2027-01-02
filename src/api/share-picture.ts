@@ -1,9 +1,9 @@
 /**
- * What a page's share picture says: /share/{flight|tail|airport|airline|replay|pace}/….png,
+ * What a page's share picture says: /share/{flight|tail|airport|airline|replay|pace|year}/….png,
  * the og:image of a flight answer, a tail page, an airport page, a hub
  * airline page (that one's answer is built in airline-preview.ts), the
  * hangar replay's own address, and the pace page once a stated count's day
- * is over and its count stored.
+ * is over and its count stored. A year page's is its last frame.
  *
  * A picture never says more than its page. Each builder here reads the model
  * the page itself renders and copies the page's own words: the figure is the
@@ -16,14 +16,16 @@ import type { SiteConfig } from "../airlines/registry";
 import { type FlightAnswer, datePassed, renderFlightAnswer } from "../client/flight-answer";
 import { type HangarReplayData, replayDate, spanDays } from "../client/hangar-replay";
 import { answerContext } from "../components/check-flight-page";
+import { pageLegPair } from "../components/check-flight/page-leg";
 import type { DatedAnswer, FlightFacts } from "../components/check-flight/types";
 import { usualAnswer } from "../components/check-flight/usual";
 import { type ReplayYear, importClause } from "../components/fleet/replay";
 import { type PassedTarget, stoodAtDeadline } from "../components/target-words";
-import { flightLabel, fmt, shortDate } from "../components/ui/format";
+import { flightLabel, fmt, monthDay, shortDate } from "../components/ui/format";
 import { PROB_TIER_TONE, type Tone } from "../components/ui/tone-classes";
 import type { ShareCard } from "../share/card";
 import { isRealIsoDate } from "../utils/airport-tz";
+import { type YearAccount, dayAt, sum } from "../utils/year-account";
 import { type AirportBoard, airportDek } from "./airport-board";
 import type { TailPageModel } from "./tail-page";
 
@@ -32,7 +34,14 @@ export type ShareAnswer = Pick<
   "subject" | "context" | "figure" | "tone" | "caption" | "sentence"
 >;
 
-export type SharePictureKind = "flight" | "tail" | "airport" | "airline" | "replay" | "pace";
+export type SharePictureKind =
+  | "flight"
+  | "tail"
+  | "airport"
+  | "airline"
+  | "replay"
+  | "pace"
+  | "year";
 
 export interface SharePictureRequest {
   kind: SharePictureKind;
@@ -61,6 +70,9 @@ const AIRLINE_SHARE_PATH = /^\/share\/airline\/([a-z0-9]+(?:-[a-z0-9]+)*)\.png$/
 /** The hangar replay's year: /share/replay/2026.png. */
 const REPLAY_SHARE_PATH = /^\/share\/replay\/(\d{4})\.png$/;
 
+/** A year page's picture: /share/year/2026.png. */
+const YEAR_SHARE_PATH = /^\/share\/year\/(\d{4})\.png$/;
+
 /** The pace page's picture for a stated target's day: /share/pace/2026-12-31.png. */
 const PACE_SHARE_PATH = /^\/share\/pace\/(\d{4}-\d{2}-\d{2})\.png$/;
 
@@ -73,6 +85,8 @@ export function parseSharePicturePath(pathname: string): SharePictureRequest | n
   }
   const replay = REPLAY_SHARE_PATH.exec(pathname);
   if (replay) return { kind: "replay", id: replay[1] as string, date: null };
+  const year = YEAR_SHARE_PATH.exec(pathname);
+  if (year) return { kind: "year", id: year[1] as string, date: null };
   const pace = PACE_SHARE_PATH.exec(pathname);
   if (pace)
     return isRealIsoDate(pace[1] as string)
@@ -112,9 +126,12 @@ const ANSWER_FIGURE: Record<
   { figure: string | null; tone: Tone; caption: string }
 > = {
   yes: { figure: "Yes", tone: "success", caption: FLIGHT_QUESTION },
+  probably: { figure: "Probably", tone: "info", caption: FLIGHT_QUESTION },
+  likely_yes: { figure: "Likely yes", tone: "info", caption: FLIGHT_QUESTION },
   // A yes for some legs prints those legs, never a bare yes.
   partial: { figure: null, tone: "warn", caption: "The leg we know has Starlink" },
   no: { figure: "No", tone: "neutral", caption: FLIGHT_QUESTION },
+  unconfirmed: { figure: "Not confirmed", tone: "warn", caption: FLIGHT_QUESTION },
   // A forecast prints its odds, never a yes.
   likely: { figure: null, tone: PROB_TIER_TONE.likely, caption: ODDS_CAPTION },
   maybe: { figure: null, tone: PROB_TIER_TONE.maybe, caption: ODDS_CAPTION },
@@ -143,13 +160,16 @@ function datedFlightShareAnswer(
   const legs = answer.yesLegs ?? answer.noLegs ?? [];
   // An answer likely enough to change is no bare yes or no (ahead-shares.ts).
   const notFinal = answer.ahead?.unsure
-    ? ({ yes: "Planned", no: "Not so far" } as Partial<Record<typeof answer.tone, string>>)[
-        answer.tone
-      ]
+    ? (
+        { yes: "Planned", probably: "Planned", likely_yes: "Planned", no: "Not so far" } as Partial<
+          Record<typeof answer.tone, string>
+        >
+      )[answer.tone]
     : undefined;
   const figure =
     notFinal ??
     (answer.noLegs ? null : shape.figure) ??
+    (dated.body.leg?.not_seen_since ? "Not sure yet" : null) ??
     (legs.length > 0
       ? legs.length === 1
         ? legs[0]
@@ -164,7 +184,9 @@ function datedFlightShareAnswer(
     figure,
     tone: shape.tone,
     caption: answer.noLegs
-      ? `The ${legs.length > 1 ? "legs" : "leg"} we know ${legs.length > 1 ? "have" : "has"} no Starlink`
+      ? answer.tone === "unconfirmed"
+        ? `Starlink isn't confirmed on the ${legs.length > 1 ? "legs" : "leg"} we know`
+        : `The ${legs.length > 1 ? "legs" : "leg"} we know ${legs.length > 1 ? "have" : "has"} no Starlink`
       : legs.length > 1
         ? "Legs we know have Starlink"
         : shape.caption,
@@ -174,10 +196,10 @@ function datedFlightShareAnswer(
 
 function flightShareAnswer(flight: FlightFacts): ShareAnswer {
   const usual = usualAnswer(flight);
-  const route = flight.routes[0];
+  const route = pageLegPair(flight);
   return {
     subject: flight.flightNumber,
-    context: route ? `${route.departure_airport} to ${route.arrival_airport}` : null,
+    context: route ? `${route.origin} to ${route.destination}` : null,
     figure: usual.figure,
     tone: usual.tone,
     caption: usual.caption,
@@ -215,10 +237,11 @@ export function tailShareAnswer(m: TailPageModel): ShareAnswer | null {
   };
 }
 
-/** The page's first stat: Starlink departures assigned in the window. */
+/** The page's first stat: Starlink departures assigned in the window. None
+ * with an old schedule: the figure alone would be neither dated nor whole. */
 export function airportShareAnswer(board: AirportBoard): ShareAnswer | null {
   const n = board.departures.length;
-  if (!board.indexable || (n === 0 && board.history.starlink === 0)) return null;
+  if (!board.indexable || board.old || (n === 0 && board.history.starlink === 0)) return null;
   return {
     subject: board.airport,
     context: `${board.airline} departures`,
@@ -255,7 +278,7 @@ export function replayShareAnswer(
   const imports = importClause(data, y.imports);
   const sentence = [
     `${airline} aircraft listed with Starlink: ${fmt(y.atCue)} on ${from}, ${fmt(y.atEnd)} ${today ? "today," : "on"} ${to}.`,
-    "Each one lights on the day this tracker first listed it.",
+    "Each one lights on the day it joined this tracker's list.",
     imports ? `Not every listing is an install: ${imports}, fitted earlier.` : "",
     y.undated > 0 ? `${fmt(y.undated)} with no listing date count as today's.` : "",
   ]
@@ -290,6 +313,19 @@ export function paceShareAnswer(airline: string, p: PassedTarget): ShareAnswer |
     tone: "neutral",
     caption: "Aircraft with Starlink, count stored at end of day, UTC",
     sentence: `${stood.charAt(0).toUpperCase()}${stood.slice(1)}.`,
+  };
+}
+
+/** A year page's preview: the counts its planes are drawn from. */
+export function yearShareAnswer(a: YearAccount, airline: string): ShareAnswer {
+  const to = shortDate(dayAt(a.year, a.last));
+  return {
+    subject: `${airline}'s Starlink year`,
+    context: String(a.year),
+    figure: `${fmt(sum(a.start))} → ${fmt(a.count)}`,
+    tone: "neutral",
+    caption: `Planes with Starlink, ${monthDay(dayAt(a.year, 0))} to ${to}`,
+    sentence: `${airline} planes with Starlink, by our count: ${fmt(sum(a.start))} on ${shortDate(dayAt(a.year, 0))}, ${fmt(a.count)} on ${to}. ${fmt(a.end.mainline)} are mainline jets and ${fmt(a.end.regional)} regional.`,
   };
 }
 

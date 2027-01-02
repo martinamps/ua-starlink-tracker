@@ -24,17 +24,20 @@ import {
 import { HUB_COMPARE_ANCHOR, type Link } from "../../components/layout";
 import { TrackerLinks } from "../../components/tracker-links";
 import { fmt, longSourceDate } from "../../components/ui/format";
+import type { AirlineChartCount } from "../../database/roster";
 import type { PerAirlineStat } from "../../types";
 import { chartLedEntry } from "../chart-fact";
 import {
   byPublishedCount,
   countingMethodSentences,
+  figureDatesNote,
   ownCountAsOf,
   ownCountSourced,
   publishedCount,
   typeSumFigure,
+  withPartnersSentence,
 } from "../published-count";
-import { AIRLINES, SITES, airlineHomeUrl, publicAirlines } from "../registry";
+import { AIRLINES, SITES, airlineHomeUrl, hubLookupAirlines, publicAirlines } from "../registry";
 import {
   AIRLINE_FACTS,
   type AirlineFactsEntry,
@@ -47,6 +50,10 @@ import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 // the United tracker, so every United mention here links there.
 const UNITED_URL = airlineHomeUrl("UA");
 const UNITED_HOST = new URL(UNITED_URL).host;
+const AIRSPACE_STUDY =
+  "https://pulse.internetsociety.org/en/blog/2026/11/measuring-starlink-aviation-around-the-world/";
+const SEOUL_LONDON_REPORT =
+  "https://www.headforpoints.com/2026/11/22/starlink-in-flight-wifi-is-amazing-until-you-fly-over-china-or-india/";
 
 /** Airlines at one stage, by the stage the /airlines list shows (factsStage),
  * so this answer never files an airline under a stage its own row doesn't. */
@@ -64,6 +71,41 @@ function namesAt(stage: Stage): string[] {
   });
 }
 
+/** "Planes done: JSX and Hawaiian's Airbus fleet. Mostly done: …": one line
+ * over every airline's stage, so it moves with them. "Planes", since without
+ * it "mostly done" read as either planes or flights. An airline that
+ * finished only a dated set of aircraft, with more due ("first eight 787s"), or
+ * that has Starlink only on a partner's, fits no part of it and is left to the
+ * list below. */
+export function stageLine(entries: readonly AirlineFactsEntry[] = AIRLINE_FACTS): string {
+  const at = (stage: Stage) => entries.filter((e) => factsStage(e).stage === stage);
+  const short = (e: AirlineFactsEntry) => e.shortName;
+  const done = at("Complete");
+  const whole = done.filter(
+    (e) => !completeScope(e.trackedCode) && !factsCompleteScope(e.statusLabel)
+  );
+  const scoped = done.flatMap((e) => {
+    const scope = completeScope(e.trackedCode);
+    return scope ? [`${e.shortName}'s ${scope}`] : [];
+  });
+  const lead = (names: string[], keep: number, more: string) =>
+    names.length > keep + 1
+      ? `${names.slice(0, keep).join(", ")} and ${names.length - keep} ${more}`
+      : list(names);
+  const finished = [...whole.map(short), ...scoped];
+  const mostly = at("Mostly done").map(short);
+  const installing = at("Installing").map(short);
+  const other = at("Not Starlink").map(short);
+  return [
+    finished.length > 0 && `Planes done: ${list(finished)}.`,
+    mostly.length > 0 && `Mostly done: ${list(mostly)}.`,
+    installing.length > 0 && `Installing: ${lead(installing, 3, "more")}.`,
+    other.length > 0 && `${lead(other, 1, "others")} chose other Wi-Fi.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function list(names: string[]): string {
   if (names.length <= 1) return names.join("");
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -78,6 +120,15 @@ const ownChartAside = (r: { code: string; airlineCount?: PerAirlineStat["airline
   if (!cfg || !c) return "";
   const partners = cfg.programmePartners?.partners.map((p) => p.label) ?? [];
   return `; ${cfg.shortName}'s own chart counts ${fmt(c.connected)} of ${fmt(c.total)} ${ownCountAsOf(c)}${partners.length > 0 ? `, ${partners.join(" and ")} included` : ""}`;
+};
+
+/** ", by its own chart as of Dec 1, 2026; on our list, 105; with Hawaiian
+ * A321neo & A330, Alaska's chart counts 171 of 379": after a count of the
+ * aircraft an airline operates that its own chart leads. */
+const chartLedAside = (r: PerAirlineStat, own: AirlineChartCount) => {
+  const cfg = AIRLINES[r.code];
+  const more = cfg && withPartnersSentence(cfg, own, r.airlineCount);
+  return `, by its own chart ${ownCountAsOf(own)}; on our list, ${fmt(r.starlink)}${more ? `; ${more.replace(/^With/, "with").replace(/\.$/, "")}` : ""}`;
 };
 
 // Matches the progress row's label: the airline's own site counts partner fleets too.
@@ -168,7 +219,8 @@ function RouteComparePanel() {
     <Panel>
       <Eyebrow className="mb-1">Starlink odds by airline</Eyebrow>
       <div className="text-xs font-mono text-muted leading-relaxed mb-3">
-        Share of each airline's planes on this nonstop route that have Starlink today.
+        Share of each airline's nonstops on a route to expect Starlink on, averaged from each
+        flight's odds.
       </div>{" "}
       <form id={HUB_COMPARE_ANCHOR} className="flex flex-col sm:flex-row gap-2">
         <input
@@ -177,7 +229,7 @@ function RouteComparePanel() {
           aria-label="From airport code"
           placeholder="From (SFO)"
           maxLength={3}
-          className="flex-1 min-w-0 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
+          className="flex-1 min-w-0 font-mono text-base sm:text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
           required
         />
         <input
@@ -186,7 +238,7 @@ function RouteComparePanel() {
           aria-label="To airport code"
           placeholder="To (HNL)"
           maxLength={3}
-          className="flex-1 min-w-0 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
+          className="flex-1 min-w-0 font-mono text-base sm:text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
           required
         />
         <button type="submit" className={buttonClass()}>
@@ -207,12 +259,12 @@ function RouteComparePanel() {
           </Fragment>
         ))}
       </div>{" "}
-      <div id="hub-compare-result" className="mt-3 hidden" />{" "}
+      <div id="hub-compare-result" aria-live="polite" className="mt-3 hidden" />{" "}
       <div
         id="hub-compare-footer"
         className="mt-3 text-xs font-mono text-muted leading-relaxed hidden"
       >
-        An airline appears once one of its Starlink planes has flown this route.{" "}
+        An airline gets odds only where we have lately seen its planes on this route.{" "}
         {/* Static href must be a real page: /route-planner 404s on the hub, and
             crawlers see this SSR value — client JS only rewrites it to the
             per-route URL after a comparison runs. */}
@@ -234,8 +286,15 @@ const HubHero = ({
   recentInstalls = [],
   hubLinks,
   typedFlightNumber,
+  typedDate,
   flownAirports,
 }: HeroProps) => {
+  const datesNote = figureDatesNote(
+    perAirlineStats.flatMap((stat) => {
+      const cfg = AIRLINES[stat.code];
+      return cfg ? [{ cfg, stat }] : [];
+    })
+  );
   return (
     <div className={`${SECTION_WIDE} space-y-6`}>
       {/* First: most visitors come to ask about one flight, and on a phone the
@@ -254,6 +313,7 @@ const HubHero = ({
           id="hub-check-flight"
           mode="check-any"
           flightNumber={typedFlightNumber}
+          date={typedDate}
           flownAirports={flownAirports}
           prefillDate
           hideLabels
@@ -272,6 +332,7 @@ const HubHero = ({
         <Panel className="mt-4">
           <AirlineProgressList stats={perAirlineStats} />
         </Panel>
+        {datesNote && <p className="mt-2 text-xs text-muted">{datesNote}</p>}
         <p className="mt-2 text-sm">
           <a href="/airlines" className={LINK}>
             All {AIRLINE_FACTS.length} airlines, including the ones that said no →
@@ -304,12 +365,9 @@ export const content: AirlineContent = {
       : null;
   },
 
-  intro: () => (
-    <>
-      {AIRLINE_FACTS.length} airlines, each with a dated source.{" "}
-      {countingMethodSentences(publicAirlines())}
-    </>
-  ),
+  // The airlines most people ask about, by stage: without it the first screen
+  // said nothing of Delta or Air France.
+  intro: () => stageLine(),
 
   Hero: HubHero,
 
@@ -339,14 +397,16 @@ export const content: AirlineContent = {
         const rows = byPublishedCount(
           perAirline.flatMap((r) => {
             const cfg = AIRLINES[r.code];
-            return cfg ? [{ ...r, published: publishedCount(cfg, r.starlink) }] : [];
+            return cfg
+              ? [{ ...r, published: publishedCount(cfg, r.starlink, r.operatedCount) }]
+              : [];
           })
         );
         // Only a count ranks: plane by plane, the airline's own dated figure, or
         // our sum of the whole-type counts its source gives.
         const figure = (r: (typeof rows)[number]) =>
           r.published.basis === "tracked"
-            ? `${fmt(r.published.count)}${operatedBy(r.code)}${ownChartAside(r)}`
+            ? `${fmt(r.published.count)}${operatedBy(r.code)}${r.published.own ? chartLedAside(r, r.published.own) : ownChartAside(r)}`
             : r.published.basis === "airline"
               ? `${fmt(r.published.count)}, its own figure ${ownCountSourced(r.published)}`
               : r.published.basis === "type-sum"
@@ -416,8 +476,8 @@ export const content: AirlineContent = {
       q: "How do I check if my flight has Starlink?",
       a: () => (
         <p>
-          Enter the flight number and date in the flight check at the top of this page; it covers
-          every airline we track. For United flights,{" "}
+          Enter the flight number and date in the flight check at the top of this page; it covers{" "}
+          {list(hubLookupAirlines().map((a) => a.shortName))}. For United flights,{" "}
           <a href={UNITED_URL} className={LINK}>
             {UNITED_HOST}
           </a>{" "}
@@ -439,8 +499,8 @@ export const content: AirlineContent = {
           q: "Does Delta have Starlink?",
           a: () => (
             <p>
-              No. Delta has partnered with Amazon's Project Kuiper, a Starlink competitor, for
-              in-flight Wi-Fi from around 2028.{" "}
+              No. Delta chose Amazon Leo (formerly Project Kuiper), a Starlink competitor, with
+              installs planned to begin in 2028.{" "}
               <a href="/airlines/delta" className={LINK}>
                 Delta's page
               </a>{" "}
@@ -460,6 +520,40 @@ export const content: AirlineContent = {
             </p>
           ),
         },
+        {
+          // The study tested whether an aircraft's router answers, not whether
+          // passengers were online. China and Russia get no flat claim: why is
+          // in utils/no-starlink-airspace.ts.
+          q: "Where doesn't Starlink work in flight?",
+          a: () => (
+            <p>
+              Over India and Pakistan, on the evidence we hold.{" "}
+              <a href={AIRSPACE_STUDY} className={LINK} target="_blank" rel="noopener noreferrer">
+                A study published in November 2026
+              </a>{" "}
+              saw aircraft's Starlink routers stop answering as they entered either country's
+              airspace, and said Starlink was still awaiting approval in both. Over mainland China,
+              reports differ. The study still reached routers there, at cruising altitude, on
+              aircraft of airlines such as Qatar Airways and Emirates. But{" "}
+              <a
+                href={SEOUL_LONDON_REPORT}
+                className={LINK}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                a writer on a Korean Air flight
+              </a>{" "}
+              from Seoul to London lost the connection for about five hours, until Kazakhstan, and
+              put it down to China. By a press report,{" "}
+              <a href="/airlines/iag" className={LINK}>
+                British Airways
+              </a>{" "}
+              says its Starlink doesn't currently work over countries including China, Russia, India
+              and North Korea. So a plane with Starlink can be offline for part of a flight, and
+              there may be other places.
+            </p>
+          ),
+        },
       ],
     },
     {
@@ -470,11 +564,11 @@ export const content: AirlineContent = {
           a: () => (
             <p>
               Fleet rosters and flight schedules come from public aviation data.{" "}
-              {countingMethodSentences(publicAirlines(), "tracked")} A United aircraft's Wi-Fi is
-              checked on united.com. Alaska's site shows which aircraft flies, not its Wi-Fi, so the
-              mainline jets we list there come from community reports. Airlines that have finished
-              whole types are tracked by aircraft type (Hawaiian, Qatar). Other airlines get a
-              status page with dated sources.
+              {countingMethodSentences(publicAirlines(), "tracked")} A United aircraft's Wi-Fi comes
+              from our checks of united.com or from a community fleet sheet. Alaska's site shows
+              which aircraft flies, not its Wi-Fi, so the mainline jets we list there come from
+              community reports. Airlines that have finished whole types are tracked by aircraft
+              type (Hawaiian, Qatar). Other airlines get a status page with dated sources.
             </p>
           ),
         },
@@ -482,7 +576,7 @@ export const content: AirlineContent = {
           q: "How accurate is this?",
           a: () => (
             <p>
-              For United we check the aircraft on our list against united.com every few days.
+              For United we go by our checks of united.com and by a community fleet sheet.
               Type-based answers (Hawaiian, Qatar) are as good as the airline's own type list.
               Aircraft swaps close to departure are the main source of error on any airline.
             </p>

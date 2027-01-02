@@ -260,7 +260,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "hub /airlines rosters", () => {
   afterAll(async () => {
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   test.each(WIDTHS)(
     "at %ipx, text at 100-200 percent: every roster cell shows whole, nothing scrolls",

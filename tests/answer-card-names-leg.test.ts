@@ -10,7 +10,7 @@ import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { updateFlights } from "../src/database/database";
 import { createApp } from "../src/server/app";
-import { addPlane, bodyOf, makeSyntheticDb } from "./helpers";
+import { addPlane, bodyOf, makeSyntheticDb, withDay } from "./helpers";
 
 const UA_HOST = "unitedstarlinktracker.com";
 
@@ -29,11 +29,10 @@ function card(html: string): string {
 }
 
 function notes(html: string): string[] {
-  const end = html.indexOf('id="flight-answer"');
   return html
-    .slice(0, end)
     .split('id="plane-swap')
     .slice(1)
+    .map((s) => s.split("</div>")[0])
     .map((s) => s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "));
 }
 
@@ -64,7 +63,9 @@ describe("a no card names the assigned plane's route", () => {
       const { text } = await bodyOf(createApp(assignedNo()), path, UA_HOST);
       const c = card(text);
       // A no a day ahead isn't worded as final on this type (ahead-shares.ts).
-      expect(c).toMatch(/No — UA123 on|UA123 on [A-Z][a-z]{2} \d+ has no Starlink plane planned/);
+      expect(c).toMatch(
+        withDay(/No — UA123 on|UA123 on <day> has no Starlink plane planned/, date)
+      );
       expect(c).toContain("The assigned aircraft, N22222 , has Thales Wi-Fi.");
       expect(c).toMatch(
         /Route SFO → EWR Departs [A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M P[SD]T/
@@ -215,8 +216,7 @@ describe("a partial yes's other leg, which the card names with its plane", () =>
   test("the other leg's swap gets a note naming that leg", async () => {
     const { text } = await bodyOf(createApp(partialYes()), page, UA_HOST);
     const c = card(text);
-    expect(c).toContain("The other leg that day");
-    expect(c).toContain("N33333");
+    expect(c).toMatch(/Denver → Newark Route DEN → EWR Aircraft N33333/);
     const shown = notes(text);
     expect(shown).toHaveLength(1);
     expect(shown[0]).toMatch(

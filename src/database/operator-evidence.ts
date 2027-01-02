@@ -47,6 +47,13 @@ export function expressCarrierKey(operatedBy: string | null): string | null {
   return EXPRESS_CARRIERS.find((c) => c.key === first)?.key ?? null;
 }
 
+/** The label of the one regional carrier a sheet cell names anywhere in it
+ * ("SkyWest floater", "Temp -Skywest UAX"), or null. */
+export function expressCarrierLabel(cell: string): string | null {
+  const named = EXPRESS_CARRIERS.filter((c) => new RegExp(`\\b${c.key}\\b`, "i").test(cell));
+  return named.length === 1 ? named[0].label : null;
+}
+
 /** The one Express carrier every callsign leg names, or null when those legs
  * disagree, carry a callsign we can't place, or are too few. */
 export function expressOperatorFromLegs(

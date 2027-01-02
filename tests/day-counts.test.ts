@@ -719,7 +719,7 @@ describe("Alaska: the stored row is its own list, and no page states it", () => 
       // The clock is past its whole-fleet date: the page says Alaska's own
       // dated words, never a plan in the present tense.
       if (path === "/") {
-        expect(res.text).toContain("On Aug 20, 2025, Alaska said it planned to have");
+        expect(res.text).toContain("On Apr 20, 2026, Alaska said of Starlink:");
         expect(res.text).not.toContain("Alaska plans to");
       }
     }
@@ -779,7 +779,7 @@ function onFirstCount(db: Database, then: () => void): () => boolean {
   const query = db.query;
   let fired = false;
   db.query = function (this: Database, sql: string) {
-    if (!fired && /\bFROM starlink_planes\b/.test(sql)) {
+    if (!fired && /\bCOUNT\(\*\) AS n FROM starlink_planes\b/.test(sql)) {
       fired = true;
       then();
     }

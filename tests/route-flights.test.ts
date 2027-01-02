@@ -520,7 +520,7 @@ describe("board behavior (synthetic)", () => {
     expect(r.probability).toBeGreaterThan(0.7);
     expect(r.trend).toBe("up");
     expect(r.n_effective).toBeLessThan(r.n_observations ?? 0);
-    expect(r.summary).toMatch(/from \d+ flights, weighted to recent\./);
+    expect(r.summary).toMatch(/from \d+ recent flights\./);
     const last = r.history?.weeks.at(-1);
     expect(last?.flights).toBeGreaterThanOrEqual(6);
     expect(last?.starlink).toBe(last?.flights ?? -1);
@@ -607,14 +607,18 @@ describe("board behavior (synthetic)", () => {
     expect(r.assignment?.label).toContain("flew on N222UA");
   });
 
-  test("a weekday missing from the log is listed last, never dropped", () => {
-    const unseen = departureLocalDate("SFO", at(6));
-    const b = board(unseen);
+  // tests/planner-weekdays.test.ts has the weekday that our records do rule out.
+  test("a weekday missing from the log alone is unknown, and drops or sinks nothing", () => {
+    const b = board(departureLocalDate("SFO", at(6)));
     const r = row(b, "UA100");
-    expect(r.operates_on_date).toBe(false);
-    const seenOrUnknown = b.flights.filter((f) => f.established && f.operates_on_date !== false);
-    const idx = b.flights.indexOf(r);
-    for (const f of seenOrUnknown) expect(b.flights.indexOf(f)).toBeLessThan(idx);
+    expect(r.weekdays.length).toBeLessThan(7);
+    expect(r.operates_on_date).toBeNull();
+    expect(b.flights.map((f) => f.flight_number).sort()).toEqual(
+      board()
+        .flights.map((f) => f.flight_number)
+        .sort()
+    );
+    expect(b.flights.indexOf(r)).toBeLessThan(b.flights.indexOf(row(b, "UA777")));
   });
 
   test("a one-off sighting is marked and listed last", () => {

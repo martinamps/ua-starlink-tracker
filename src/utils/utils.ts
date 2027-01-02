@@ -122,6 +122,16 @@ const REQUIRED_SHEET_COLUMNS = ["Reg #", "WiFi"] as const;
 
 export const sheetTabKey = (fleet: string, gid: number | string) => `${fleet}:${gid}`;
 
+/** One plane on a working tab of the sheet, any but its Future tab, whatever
+ * its Wi-Fi: the sheet's word that it is in the fleet (fleet-standing.ts). */
+export interface SheetRollRow {
+  tail: string;
+  /** The type its Aircraft cell names, or a mainline tab's own; "" if neither. */
+  aircraft: string;
+  /** Its Operated By cell as typed; "" on a mainline tab. */
+  operatedBy: string;
+}
+
 export interface HeldSheetTab {
   gid: number;
   fleet: string;
@@ -318,13 +328,19 @@ export function normalizeSheetWifi(
   return fleet === "express" ? "StrLnk" : "Starlink";
 }
 
+/** Longer than any misspelling of "Starlink" or label beside it. */
+const MAX_WIFI_TYPO = 40;
+
 /** An unrecognised cell that is probably a new misspelling, or a new "SL ..."
  * label beside the two we read, and worth a look. */
 export function looksLikeStarlinkTypo(raw: string | null | undefined): boolean {
   const v = (raw ?? "").replace(/[\s\u00a0]+/g, "").toLowerCase();
   if (v.startsWith("sl")) return parseSheetFitLabel(v) === null;
   return (
-    v.length >= 4 && normalizeSheetWifi(v, "mainline") === null && /^st.*l.*k|lnk$|link$/.test(v)
+    v.length >= 4 &&
+    v.length <= MAX_WIFI_TYPO &&
+    normalizeSheetWifi(v, "mainline") === null &&
+    /^st.*l.*k|lnk$|link$/.test(v)
   );
 }
 
@@ -335,7 +351,7 @@ export const MAX_LOGGED_ODD_CELLS = 500;
 
 /** A value for a log line: one line, cut short, with everything outside
  * printable ASCII written as an escape, so nothing in it hides or reorders. */
-function loggableCell(value: string): string {
+export function loggableCell(value: string): string {
   const chars = Array.from(value);
   const cut = chars.length > 40 ? `${chars.slice(0, 40).join("")}...` : value;
   return JSON.stringify(cut).replace(
@@ -408,7 +424,7 @@ export async function fetchAllSheets(
     fleet === FUTURE_SHEET_TAB.fleet && gid === FUTURE_SHEET_TAB.gid;
   /** Tails the Future tab names without Starlink; null until it is read whole. */
   let futureTabTails: Set<string> | null = null;
-  const otherTabTails = new Set<string>();
+  const roll = new Map<string, SheetRollRow>();
   const held: HeldSheetTab[] = [];
   const tooManyHeld = () =>
     new Error(
@@ -457,6 +473,7 @@ export async function fetchAllSheets(
       // a tab that fails partway is held, and its half-read tails must not
       // count as read (updateDatabase drops a held row the read met).
       const tabTails = new Set<string>();
+      const tabRoll: SheetRollRow[] = [];
       const tabNotes = new Map<string, ParsedModNote & { tail: string }>();
       const tabLabels = new Map<string, SheetFitLabel>();
       const tabOrder: SheetOrderRow[] = [];
@@ -482,6 +499,12 @@ export async function fetchAllSheets(
         const tail = sheetRowTail(row);
         if (!tail) continue;
         tabTails.add(tail);
+        const aircraft =
+          sheet.fleet === "mainline"
+            ? mainlineTabAircraft(sheet.gid, row[headers[0]])
+            : (row.Aircraft ?? "").trim();
+        const type = plainTypeName(aircraft) ? aircraft : "";
+        tabRoll.push({ tail, aircraft: type, operatedBy: (row["Operated By"] ?? "").trim() });
         const note = parseModNote(
           {
             note: statusCell(row),
@@ -518,7 +541,7 @@ export async function fetchAllSheets(
         }
         if (looksLikeStarlinkTypo(row.WiFi) && !warnedWifi.has(row.WiFi)) {
           warnedWifi.add(row.WiFi);
-          warn(`Unrecognised sheet WiFi value ${JSON.stringify(row.WiFi)} (gid ${sheet.gid})`);
+          warn(`Unrecognised sheet WiFi value ${loggableCell(row.WiFi)} (gid ${sheet.gid})`);
         }
         return false;
       });
@@ -527,10 +550,15 @@ export async function fetchAllSheets(
         aircraft.sheet_gid = String(sheet.gid);
         aircraft.sheet_type = sheetType;
         aircraft.fleet = sheet.fleet;
-        if (sheet.fleet === "mainline") {
-          aircraft.tab_aircraft = mainlineTabAircraft(sheet.gid, aircraft[headers[0]]);
-          aircraft.sheet_subfleet = mainlineSubfleetCode(aircraft[headers[0]]);
-        }
+        // A row carries every column the sheet has, under the sheet's own
+        // headers. These three keys are ours, so they are set on every row.
+        const mainline = sheet.fleet === "mainline";
+        aircraft.tab_aircraft = mainline
+          ? mainlineTabAircraft(sheet.gid, aircraft[headers[0]])
+          : "";
+        aircraft.sheet_subfleet = mainline ? mainlineSubfleetCode(aircraft[headers[0]]) : "";
+        // updateDatabase keeps the stored date, else writes today's.
+        aircraft.DateFound = "";
 
         // Use the "Reg #" column for tail number if available
         if (aircraft["Reg #"]) {
@@ -586,8 +614,6 @@ export async function fetchAllSheets(
           aircraft.OperatedBy = "";
         }
 
-        // Don't overwrite DateFound - let database preserve existing dates
-
         tabStarlink.push(aircraft);
       }
 
@@ -603,7 +629,7 @@ export async function fetchAllSheets(
         const listed = new Set(tabStarlink.map((a) => sheetRowTail(a)));
         futureTabTails = new Set([...tabTails].filter((t) => !listed.has(t)));
       } else {
-        for (const tail of tabTails) otherTabTails.add(tail);
+        for (const row of tabRoll) if (!roll.has(row.tail)) roll.set(row.tail, row);
       }
       for (const [tail, note] of tabNotes) if (!modNotes.has(tail)) modNotes.set(tail, note);
       for (const [tail, label] of tabLabels) fitLabels.set(tail, label);
@@ -623,7 +649,7 @@ export async function fetchAllSheets(
 
   // A delivered jet the Future tab still carries is another tab's to list.
   const futureTails = futureTabTails
-    ? [...futureTabTails].filter((t) => !otherTabTails.has(t)).sort()
+    ? [...futureTabTails].filter((t) => !roll.has(t)).sort()
     : null;
 
   return {
@@ -632,6 +658,8 @@ export async function fetchAllSheets(
     /** Tails only the Future tab names, none of them with Starlink; null when
      * that tab was not read this time (held, or gone from the tab list). */
     futureTails,
+    /** Every plane on a working tab this read did read. */
+    roll: [...roll.values()],
     modNotes: [...modNotes.values()],
     /** Rows whose Wi-Fi cell says a Starlink fit is under way or unverified;
      * none of them is in starlinkAircraft for it. */

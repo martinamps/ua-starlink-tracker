@@ -19,12 +19,14 @@ import { canonicalFlightInput } from "../airlines/flight-input";
 import { buildAirlineFlightNumberVariants, ensureAirlinePrefix } from "../airlines/flight-number";
 import type { AirlineConfig, SiteConfig } from "../airlines/registry";
 import {
+  basisSentence,
+  countNoteSentence,
   decideCarrier,
-  firstReadField,
   isPlausibleFlightNumber,
   listedWording,
-  shopExitField,
+  saysProbably,
   slotVerdict,
+  unconfirmedPlane,
   verdictSummary,
 } from "../api/check-flight-core";
 import { tailHref } from "../components/tail-link";
@@ -275,6 +277,8 @@ function notInAir(
   );
 }
 
+const unconfirmedWords = (note: string) => `Its Starlink is not confirmed. ${note}`;
+
 interface ToldPlane {
   tail: string;
   plane: string;
@@ -300,13 +304,16 @@ function tellPlane(
     // it, or it holds it and the count doesn't (held for its fit by a hangar
     // note, say), and the two read differently.
     if (slot.equipped === 1) return null;
+    const open = unconfirmedPlane(cfg, reader, slot.tail_number, now);
     const listed = reader.assignedTails.getStarlinkPlaneByTail(slot.tail_number) !== null;
     return {
       tail: slot.tail_number,
       plane: planeName(slot.tail_number, slot.aircraft_type),
-      wifi: listed
-        ? "It is on our Starlink list, but our records don't count it as equipped."
-        : "It is not on our Starlink list.",
+      wifi: open
+        ? unconfirmedWords(open.note)
+        : listed
+          ? "It is on our Starlink list, but our records don't count it as equipped."
+          : "It is not on our Starlink list.",
       note: null,
       // Not a no: we hold no settled reading of the plane, only how it is listed.
       hasStarlink: null,
@@ -321,25 +328,27 @@ function tellPlane(
     status =
       summary.confidence === "verified"
         ? `It has Starlink${since ? `, ${since}` : ""}.`
-        : `Starlink: ${listedWording(cfg).status}${since ? ` (${since})` : ""}.`;
+        : summary.confidence === "type" && verdict.kind === "scheduled"
+          ? `It has Starlink. ${basisSentence(verdict.restsOn)}`
+          : saysProbably(cfg, summary.confidence)
+            ? "It probably has Starlink: it is listed, not yet verified."
+            : `Starlink: ${listedWording(cfg).status}${since ? ` (${since})` : ""}.`;
   } else {
-    status =
-      a.wifi === "no"
+    status = summary.unconfirmed
+      ? unconfirmedWords(summary.unconfirmed.note)
+      : a.wifi === "no"
         ? "It has no Wi-Fi on our record."
         : a.wifi && a.wifi !== "non-Starlink"
           ? `It has ${a.wifi} Wi-Fi, not Starlink.`
           : "It does not have Starlink on our record.";
   }
-  const firstRead = firstReadField(summary, cfg).first_read as { note: string } | undefined;
-  const shopExit = shopExitField(summary, cfg).shop_exit as { note: string } | undefined;
   return {
     tail: a.tail,
     plane: planeName(a.tail, a.aircraft),
     wifi: status,
     note:
-      firstRead?.note ??
-      shopExit?.note ??
-      (summary.hasStarlink && summary.confidence !== "verified"
+      (countNoteSentence(verdict, cfg) || null) ??
+      (summary.hasStarlink && summary.confidence === "likely"
         ? listedWording(cfg).siteLimit
         : null),
     hasStarlink: summary.hasStarlink,

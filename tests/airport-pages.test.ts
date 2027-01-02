@@ -214,7 +214,7 @@ describe("/routes/{airport}", () => {
       starlink: 3 * (AIRPORT_HISTORY_DAYS - 1),
     });
     expect(airportDek(board)).toBe(
-      "3 United departures from Denver (DEN) in the next 48 hours are on Starlink planes, to 2 destinations."
+      "3 United departures from Denver (DEN) in the next 48 hours are on Starlink planes, 1 of them probably, to 2 destinations."
     );
   });
 

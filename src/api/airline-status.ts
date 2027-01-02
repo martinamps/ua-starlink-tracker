@@ -14,6 +14,7 @@ import { chartLedEntry } from "../airlines/chart-fact";
 import { GRID_GROUPS } from "../airlines/content/hub";
 import { passedGoalNote } from "../airlines/fact-goal";
 import { type FreeTermsRow, freeTermsAnnounced, freeTermsFlying } from "../airlines/free-terms";
+import { rowLead } from "../airlines/published-count";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -195,15 +196,15 @@ function hubCfg(entry: AirlineFactsEntry): AirlineConfig | null {
 
 /**
  * Where the hub tracks the aircraft, the stage is the /airlines row's: from
- * our own counts or the registry, not from a statement. The list's closing
- * sentence names exactly these airlines.
+ * the count that leads it (rowLead) or the registry, not from a statement. The
+ * list's closing sentence names exactly these airlines.
  */
 export function hubTracksAircraft(entry: AirlineFactsEntry, stat: TrackedStat): boolean {
   const cfg = hubCfg(entry);
   return cfg !== null && stat(cfg.code) !== undefined;
 }
 
-/** The stage the /airlines list shows for this airline: from our own counts
+/** The stage the /airlines list shows for this airline: from the row's count
  * where the hub tracks it, else from its facts entry. */
 function listedStage(entry: AirlineFactsEntry, stat: TrackedStat): ReturnType<typeof factsStage> {
   const cfg = hubCfg(entry);
@@ -413,9 +414,18 @@ export function airlineListText(stat: TrackedStat): string {
   // "Track", not "count": Qatar's stage is the /airlines row's too, but its
   // aircraft are tracked by type, and get_fleet_stats holds no count of them.
   const tracked = staged.filter(({ entry }) => hubTracksAircraft(entry, stat));
+  const byChart = tracked
+    .filter(({ entry }) => {
+      const s = entry.trackedCode && stat(entry.trackedCode);
+      return s && rowLead(s).own;
+    })
+    .map(
+      (s) => ` (for ${s.entry.shortName}, its own chart's count, while that is higher than ours)`
+    )
+    .join("");
   const ownStages =
     tracked.length > 0
-      ? ` A stage comes from those statements too, except for ${listNames(tracked.map((s) => s.entry.shortName))}: we track their aircraft ourselves, and their stage follows our own counts and programme notes, as on ${HUB}/airlines.`
+      ? ` A stage comes from those statements too, except for ${listNames(tracked.map((s) => s.entry.shortName))}: we track their aircraft ourselves, and their stage follows our own counts and programme notes${byChart}, as on ${HUB}/airlines.`
       : " A stage comes from those statements too.";
 
   return [

@@ -334,6 +334,28 @@ UA 302  SFO → DEN  9:05 PM – 12:31 AM (Thu, Dec 24)`;
     expect(read(text).legs).toEqual([leg("UA302", "2026-12-23", "SFO-DEN")]);
   });
 
+  test("east across the date line, it lands the day before", () => {
+    // Guam to Honolulu: out on the morning of Jan 1, in on the evening of Dec 31.
+    expect(
+      read("UA 200 GUM 7:35 AM Fri, Jan 1 → HNL 6:40 PM Thu, Dec 31\nUA 1 HNL-SFO 10:30 PM").legs
+    ).toEqual([
+      leg("UA200", "2027-01-01", "GUM-HNL"),
+      // One after it with no date of its own leaves that evening or the next day.
+      { ...leg("UA1", null, "HNL-SFO"), dates: ["2026-12-31", "2027-01-01"] },
+    ]);
+  });
+
+  test("a day later above or below a flight is not the day it leaves", () => {
+    const flight = "UA 532 ATL-IAH 7:00 AM - 8:20 AM Mon, Dec 28";
+    const first = leg("UA532", "2026-12-28", "ATL-IAH");
+    expect(read(`${flight}\nHotel check-in Tue, Dec 29`).legs).toEqual([first]);
+    expect(read(`Hotel check-out Tue, Dec 29\n${flight}`).legs).toEqual([first]);
+    expect(read(`${flight}\n\nTue, Dec 29\nUA 1871 IAH-SFO 9:00 AM - 11:05 AM`).legs).toEqual([
+      first,
+      leg("UA1871", "2026-12-29", "IAH-SFO"),
+    ]);
+  });
+
   test("an itinerary line with its arrival date after both times", () => {
     expect(read(" 1  UA 1871 Y 23DEC SFOEWR HK1  2350  0758  24DEC").legs).toEqual([
       leg("UA1871", "2026-12-23", "SFO-EWR"),
@@ -556,6 +578,230 @@ Boston (BOS) 5:30 PM`;
       leg("UA1234", "2026-12-22", "SFO-EWR"),
       leg("UA567", "2026-12-23"),
     ]);
+  });
+});
+
+describe("a seats line names every flight's airports, and sets no flight's route", () => {
+  // The shape of United's receipt: two flights out, two home, and under the
+  // last one the traveller's block with a seat for each flight of the trip.
+  const flight = (date: string, fn: string, from: string, to: string) =>
+    `${date}\n${fn}\n${from}  8:00 AM\n${to}  10:14 AM\nUnited Economy (K)\n`;
+  const [GEG, DEN, MTJ] = ["Spokane, WA, US (GEG)", "Denver, CO, US (DEN)", "Montrose (MTJ)"];
+  const out = [
+    flight("Mon, Dec 28, 2026", "UA 1234", GEG, DEN),
+    flight("Mon, Dec 28, 2026", "UA 1235", DEN, MTJ),
+  ];
+  const home = [
+    flight("Sun, Jan 03, 2027", "UA 352", MTJ, DEN),
+    flight("Sun, Jan 03, 2027", "UA 778", DEN, GEG),
+  ];
+  const trip = [...out, ...home].join("\n");
+  const LEGS = [
+    leg("UA1234", "2026-12-28", "GEG-DEN"),
+    leg("UA1235", "2026-12-28", "DEN-MTJ"),
+    leg("UA352", "2027-01-03", "MTJ-DEN"),
+    leg("UA778", "2027-01-03", "DEN-GEG"),
+  ];
+
+  test("a return trip, its receipt copied as laid out: the flight home reads home", () => {
+    const text = `Flight 1 of 2 UA1234                                     Class: United Economy (L)
+Mon, Dec 28, 2026                                        Mon, Dec 28, 2026
+07:40 AM                                                 10:21 AM
+Denver, CO, US (DEN)                                     Spokane, WA, US (GEG)
+Flight Operated by United Airlines.
+
+Flight 2 of 2 UA778                                      Class: United Economy (K)
+Sun, Jan 03, 2027                                        Sun, Jan 03, 2027
+01:20 PM                                                 05:37 PM
+Spokane, WA, US (GEG)                                    Denver, CO, US (DEN)
+Flight Operated by United Airlines.
+
+Traveler Details
+TRAVELER/ONE
+      eTicket number: 0160000000000                      Seats: DEN-GEG -----
+      Frequent Flyer: UA-XXXXX000 Member                        GEG-DEN -----
+Purchase Summary`;
+    expect(read(text).legs).toEqual([
+      leg("UA1234", "2026-12-28", "DEN-GEG"),
+      leg("UA778", "2027-01-03", "GEG-DEN"),
+    ]);
+  });
+
+  test.each([
+    ["one line each", "Seats: GEG-DEN 26B\nDEN-MTJ 19A\nMTJ-DEN 12B\nDEN-GEG 26E"],
+    [
+      "each beside another label, as the receipt's two columns copy",
+      "Seats: GEG-DEN 26B\neTicket number: 0160000000000\nFrequent Flyer: DEN-MTJ 19A\nMTJ-DEN 12B\nDEN-GEG 26E",
+    ],
+    ["no seat chosen", "Seats: GEG-DEN -----\nDEN-MTJ -----\nMTJ-DEN -----\nDEN-GEG -----"],
+    ["run together", "Seats: GEG-DEN ----DEN-MTJ -----MTJ-DEN -----DEN-GEG -----"],
+    ["one line", "Seats: GEG-DEN 26B, DEN-MTJ 19A, MTJ-DEN 12B, DEN-GEG 26E"],
+    ["airports alone", "Seats: GEG-DEN, DEN-MTJ, MTJ-DEN, DEN-GEG"],
+    ["a heading over the list", "Seat assignments\nGEG-DEN 26B\nDEN-MTJ 19A"],
+    ["the seat first", "Seats: 26B (GEG-DEN), 19A (DEN-MTJ)"],
+    ["arrows", "Seats: GEG → DEN 26B | DEN → MTJ 19A"],
+    ["one flight's alone", "Seats: GEG-DEN 26B"],
+  ])("a trip with a connection each way, the list under it: %s", (_, seats) => {
+    expect(read(`${trip}\nTRAVELER/ONE\n${seats}\nTotal: 100.00 USD`).legs).toEqual(LEGS);
+    // Above the flights, the list is as little the first one's.
+    expect(read(`TRAVELER/ONE\n${seats}\n\n${trip}`).legs).toEqual(LEGS);
+    // Between two flights, too, where a page prints it under each direction.
+    expect(read([...out, seats, "", ...home].join("\n")).legs).toEqual(LEGS);
+  });
+
+  test("where only the seats line names airports, the flights are read with no route", () => {
+    const text = `UA 1234 on Mon, Dec 28, 2026
+UA 778 on Sun, Jan 3, 2027
+Seats: DEN-GEG 26B
+GEG-DEN 26E`;
+    expect(read(text).legs).toEqual([leg("UA1234", "2026-12-28"), leg("UA778", "2027-01-03")]);
+  });
+
+  test.each([
+    ["UA1234 Dec 28 GEG-DEN 26B", "GEG-DEN"],
+    ["UA1234 Dec 28 GEG-DEN Seat 26B", "GEG-DEN"],
+    ["UA1234 Dec 28 · Seat 26B · GEG-DEN", "GEG-DEN"],
+    ["UA1234 Dec 28\nSeat 26B\nGEG to DEN", "GEG-DEN"],
+    ["UA1234 Dec 28\nSeats: 26B, 26C\nGEG-DEN", "GEG-DEN"],
+    ["UA1234 Dec 28\nSeat:\nGEG-DEN", "GEG-DEN"],
+    ["Seats\nUA1234 Dec 28 GEG-DEN 26B", "GEG-DEN"],
+  ])("one flight's own seat leaves its route: %s", (text, route) => {
+    expect(read(text).legs).toEqual([leg("UA1234", "2026-12-28", route)]);
+  });
+
+  test.each([["Change seats"], ["Seats:"], ["Seats"], ["Bags\nSeats"]])(
+    "a button or an empty line about seats between two flights leaves the next one's heading: %j",
+    (line) => {
+      const text = `GEG to DEN\nMon, Dec 28\nUA1234\n${line}\nDEN to MTJ\nMon, Dec 28\nUA1235\n${line}\n`;
+      expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+    }
+  );
+
+  test("a seat list ends at the next flight, whose own heading stands", () => {
+    const text = `UA1234 Dec 28 GEG-DEN
+Seats: GEG-DEN 26B
+UA1235 Dec 28
+DEN-MTJ`;
+    expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+  });
+
+  test.each([
+    ["Fare Rules: MTJ-GEG"],
+    ["Baggage: DEN-MTJ 1PC"],
+    ["Checked bags\nDEN-MTJ 1st bag $40\nGEG-DEN 1st bag $40"],
+    ["Economy Plus Seats DEN-MTJ $40.00\nGEG-DEN $41.00"],
+    ["Seats: DEN-MTJ: 19A\nGEG-DEN: 26B"],
+    ["Seats:\nGEG-DEN\nDEN-MTJ"],
+  ])("what a receipt says of the whole trip is no flight's route: %j", (list) => {
+    const text = `GEG-DEN\nUA1234 Dec 28\n\nDEN-MTJ\nUA1235 Dec 28\n\nTRAVELER/ONE\n${list}\nTotal: 100.00 USD`;
+    expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+  });
+
+  test.each([[" · 1 checked bag"], ["\nChecked bags"], ["\nFare rules"]])(
+    "each flight's own bags or fare rules stand above its route: %j",
+    (line) => {
+      const text = `UA1234 Mon, Dec 28${line}\nGEG-DEN\nUA1235 Mon, Dec 28${line}\nDEN-MTJ`;
+      expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+    }
+  );
+
+  test.each([["Bags"], ["Checked bag"], ["Fare rules"]])(
+    "a button above the last flight's route alone is no list for the trip: %j",
+    (line) => {
+      const text = `UA1234 Mon, Dec 28\nGEG-DEN\nUA1235 Mon, Dec 28\n${line}\nDEN-MTJ`;
+      expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+      expect(read(`${text}\nBags GEG-DEN, DEN-MTJ`).legs).toEqual(LEGS.slice(0, 2));
+    }
+  );
+
+  test("a bag said straight before each flight's route leaves both routes", () => {
+    const text = "UA1234 Dec 28 1 checked bag GEG-DEN\nUA1235 Dec 28 1 checked bag DEN-MTJ";
+    expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+  });
+
+  test("bags listed after flights whose airports stand above them, or were not read, set no route", () => {
+    const list = "Baggage\nGEG-DEN 1st bag $40.00\nDEN-MTJ 1st bag $40.00";
+    const above =
+      "Spokane (GEG) to Denver (DEN)\nUA 1234 · Mon, Dec 28\n\nDenver (DEN) to Montrose (MTJ)\nUA 1235 · Mon, Dec 28";
+    expect(read(`${above}\n\n${list}`).legs).toEqual(LEGS.slice(0, 2));
+    const unread = "UA1234 Mon, Dec 28 Seats GEG-DEN\nUA1235 Mon, Dec 28 Seats DEN-MTJ";
+    expect(read(`${unread}\n${list}`).legs).toEqual([
+      leg("UA1234", "2026-12-28"),
+      leg("UA1235", "2026-12-28"),
+    ]);
+  });
+
+  const DAY = "Mon, Dec 28";
+  const routes = (text: string) =>
+    read(text).legs.map((l) => (l.origin ? `${l.origin}-${l.destination}` : null));
+
+  test.each([
+    ["Spokane (GEG) to Denver (DEN)"],
+    ["GEG 6:00 AM\nDEN 9:10 AM"],
+    ["GEG\nDEN"],
+    ["GEG → DEN"],
+  ])("a button above the last route, the first one written its own way: %j", (first) => {
+    expect(routes(`UA1234 ${DAY}\n${first}\nUA1235 ${DAY}\nBags\nDEN-MTJ`)).toEqual([
+      "GEG-DEN",
+      "DEN-MTJ",
+    ]);
+  });
+
+  test.each<[string, string, string, string | null]>([
+    ["brackets", "\nGEG-DEN", "\nDenver (DEN) to Montrose (MTJ)\nBaggage: GEG-MTJ 1PC", "DEN-MTJ"],
+    ["brackets", "\nGEG-DEN", "\nDenver (DEN) to Montrose (MTJ)\nFare Rules: GEG-MTJ", "DEN-MTJ"],
+    ["two lines", "\nGEG-DEN", "\nDEN 6:00 AM\nMTJ 9:10 AM\nBaggage: GEG-MTJ 1PC", "DEN-MTJ"],
+    ["nothing", " GEG-DEN", "\nChecked bags GEG-MTJ", null],
+    [
+      "two lines, a bag's pair on the first",
+      "\nSpokane (GEG)  6:00 AM\nDenver (DEN)  9:10 AM\nBags GEG-DEN 1PC",
+      "\nDenver (DEN)  11:00 AM\nMontrose (MTJ)  12:10 PM\nBaggage allowance: GEG-MTJ 1PC",
+      "DEN-MTJ",
+    ],
+  ])("the trip's list sets no route, the last flight's written as: %s", (_, first, last, want) => {
+    expect(routes(`UA1234 ${DAY}${first}\nUA1235 ${DAY}${last}`)).toEqual(["GEG-DEN", want]);
+  });
+
+  test.each([
+    ["its label on the pair's line", "Bags DEN-MTJ"],
+    ["a price beside the pair", "Checked bags\nDEN-MTJ $40"],
+    ["another pair under it", "Baggage\nDEN-MTJ\nGEG-DEN"],
+    ["a start where the first flight did not land", "Fare rules\nGEG-MTJ"],
+  ])("a last flight with no airports takes none from a list with %s", (_, list) => {
+    expect(routes(`UA1234 ${DAY}\nGEG-DEN\nUA1235 ${DAY}\n${list}`)).toEqual(["GEG-DEN", null]);
+  });
+
+  test("nor from one airport beside it, nor a flight in between from the next one's route", () => {
+    expect(routes(`UA1234 ${DAY} GEG-DEN\nUA1235 ${DAY} DEN 6:00 AM`)).toEqual(["GEG-DEN", null]);
+    const third = `UA1234 ${DAY}\nGEG-DEN\nUA1235 ${DAY}\nUA1236 ${DAY}\nDEN-MTJ`;
+    expect(routes(third)).toEqual(["GEG-DEN", null, "DEN-MTJ"]);
+  });
+
+  test("nor from a pair flown already, under a trip's heading, or after a flight with none", () => {
+    const trip = `UA1234 ${DAY}\nGEG-DEN\nUA1235 ${DAY}\n`;
+    expect(routes(`${trip}DEN-GEG\nUA1236 ${DAY}\nBags\nGEG-DEN`)).toEqual([
+      "GEG-DEN",
+      "DEN-GEG",
+      null,
+    ]);
+    const headed = `GEG-MTJ\nUA1234 ${DAY}\nUA1235 ${DAY}\nBags\nMTJ-GEG`;
+    expect(routes(headed).at(-1)).toBeNull();
+    expect(routes(`UA1233 ${DAY}\n${trip}Bags\nDEN-MTJ`)).toEqual([null, "GEG-DEN", null]);
+  });
+
+  test("one flight's fare rules name its own airports", () => {
+    expect(read("UA1234 Dec 28\nFare Rules: GEG-DEN").legs).toEqual(LEGS.slice(0, 1));
+  });
+
+  test("a list of the trip's flights with their seats is the flights' own lines", () => {
+    const text = `Seat assignments
+UA1234 Dec 28 GEG-DEN 26B
+UA1235 Dec 28 DEN-MTJ 19A`;
+    expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+    const table = `Date Route Flight Seats
+GEG-DEN Dec 28 UA1234 26B
+DEN-MTJ Dec 28 UA1235 19A`;
+    expect(read(table).legs).toEqual(LEGS.slice(0, 2));
   });
 });
 

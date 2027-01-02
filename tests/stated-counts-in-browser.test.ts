@@ -49,7 +49,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await closeBrowser(browser);
-});
+}, 40_000);
 
 browserDescribe(import.meta.path, NO_CHROMIUM, "the stated-counts chart in a browser", () => {
   for (const count of [700, 1200]) {

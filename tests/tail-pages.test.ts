@@ -276,7 +276,7 @@ describe("/fleet/{tail}", () => {
   test("the answer comes first, by the one equipped definition", async () => {
     const answers: Record<string, string> = {
       N1VER: "Yes",
-      N2LIST: "Yes, not yet verified",
+      N2LIST: "Probably",
       N3REP: "Not confirmed",
       N4VIA: "No",
       N5NEW: "Not checked yet",
@@ -330,10 +330,22 @@ describe("/fleet/{tail}", () => {
     expect(tailMetaDescription(m)).toStartWith("Yes. N1VER has Starlink.");
   });
 
+  test("a route is linked only where its page serves", async () => {
+    // Flown to a paint shop under a number no passenger books: no route page.
+    addFlown("N2LIST", "UA9W", "DEN", "MZJ", 1);
+    addFlown("N2LIST", "UA212", "DEN", "SFO", 2);
+    const body = await page("/fleet/N2LIST");
+    expect(body).toContain("DEN to MZJ");
+    const links = [...body.matchAll(/href="(\/route-planner\/[^"]+)"/g)].map((m) => m[1]);
+    expect(links).toEqual(["/route-planner/DEN/SFO"]);
+    expect((await get(links[0])).status).toBe(200);
+    expect((await get("/route-planner/DEN/MZJ")).status).toBe(404);
+  });
+
   test("a reported tail says the sheet lists it and our check does not agree", async () => {
     const body = await page("/fleet/N3REP");
     expect(body).toContain(
-      "The community fleet sheet lists N3REP with Starlink, but our own check of united.com still reads Viasat Wi-Fi."
+      "The community fleet sheet lists N3REP with Starlink, but our own check of united.com read Viasat Wi-Fi."
     );
     expect(body).toContain("It is not in our count.");
     expect(body).toContain("Sheet listing first seen");
@@ -342,18 +354,18 @@ describe("/fleet/{tail}", () => {
   test("a tail without Starlink names the provider and shows no flights", async () => {
     const body = await page("/fleet/N4VIA");
     expect(body).toContain(
-      "N4VIA does not have Starlink. Our check of united.com reads Viasat Wi-Fi."
+      "N4VIA does not have Starlink. Our check of united.com read Viasat Wi-Fi."
     );
     expect(verdict(body)).toBe("No");
     const m = model("N4VIA");
     expect(tailPageTitle(m)).toMatch(/^Does N4VIA Have Starlink\? United /);
     expect(tailMetaDescription(m)).toStartWith(
-      "No. N4VIA does not have Starlink. Our check of united.com reads Viasat Wi-Fi."
+      "No. N4VIA does not have Starlink. Our check of united.com read Viasat Wi-Fi."
     );
     expect(body).not.toContain('id="upcoming"');
     // Listed, settled negative, with a schedule row still cached.
     const neg = await page("/fleet/N8NEG");
-    expect(neg).toContain("United.com lists no Wi-Fi on it.");
+    expect(neg).toContain("United.com listed no Wi-Fi on it.");
     expect(neg).not.toContain("/check-flight/UA800");
     expect(neg).not.toContain('id="upcoming"');
   });
@@ -377,7 +389,7 @@ describe("/fleet/{tail}", () => {
     const body = await page("/fleet/N9FIT");
     expect(verdict(body)).toBe("Not yet");
     const answer =
-      "N9FIT is being fitted with Starlink, per the community progress sheet. Not in our count yet. Our check of united.com reads Viasat Wi-Fi.";
+      "N9FIT is being fitted with Starlink, per the community progress sheet. Not in our count yet. Our check of united.com read Viasat Wi-Fi.";
     expect(body).toContain(answer);
     expect(body).toContain("<title>Does N9FIT Have Starlink? Being installed, United ");
     expect(metaDescription(body)).toStartWith(answer);
@@ -392,7 +404,7 @@ describe("/fleet/{tail}", () => {
     const body = await page("/fleet/N9DON");
     expect(verdict(body)).toBe("Not verified yet");
     const answer =
-      "The community progress sheet lists N9DON as fitted with Starlink, awaiting verification. Not in our count yet. Our check of united.com reads Viasat Wi-Fi.";
+      "The community progress sheet lists N9DON as fitted with Starlink, awaiting verification. Not in our count yet. Our check of united.com read Viasat Wi-Fi.";
     expect(body).toContain(answer);
     expect(body).toContain("<title>Does N9DON Have Starlink? Awaiting verification, United ");
     // The clamp trims the closing stop when more follows; the reading is whole.

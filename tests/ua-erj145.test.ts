@@ -180,7 +180,6 @@ describe("United ERJ-145 programme exclusion", () => {
         routeTotals: { departures: 0, pairs: 0 },
         flightNumbers: [],
         flightNumbersScope: "all",
-        dataClock: 0,
         logClock: 0,
         outsideProgramme: { label: "Not in the programme" },
       },
@@ -205,7 +204,7 @@ describe("United copy after the ERJ-145 exclusion", () => {
       "United plans to finish the rollout by the end of 2027. The ERJ-145s are not expected to be part of it."
     );
     expect(fleetTargetSentence("AS", "Alaska", DEC_2026)).toBe(
-      'On Aug 20, 2025, Alaska said it planned to have "all aircraft – regional, narrowbody and widebody – connected by 2027".'
+      'On Apr 20, 2026, Alaska said of Starlink: "fleetwide completion expected by the end of 2027".'
     );
   });
 
@@ -218,7 +217,7 @@ describe("United copy after the ERJ-145 exclusion", () => {
     );
     // Alaska's sentence is its dated words, which no clock turns.
     expect(fleetTargetSentence("AS", "Alaska", after)).toBe(
-      'On Aug 20, 2025, Alaska said it planned to have "all aircraft – regional, narrowbody and widebody – connected by 2027".'
+      'On Apr 20, 2026, Alaska said of Starlink: "fleetwide completion expected by the end of 2027".'
     );
   });
 

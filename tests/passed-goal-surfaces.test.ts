@@ -169,7 +169,6 @@ describe("the status tool and the hub pages", () => {
       routeTotals: { departures: 0, pairs: 0 },
       flightNumbers: [],
       flightNumbersScope: "all",
-      dataClock: clock,
       logClock: clock,
     } as unknown as AircraftTypePageData;
     const faq = (iso: string) => {
@@ -178,7 +177,8 @@ describe("the status tool and the hub pages", () => {
         .map((f) => f.a)
         .join(" ");
     };
-    const note = "Alaska's tracker of October 26, 2026 listed no Boeing 787 as connected.";
+    const note =
+      'That time has passed. In a report of October 7, 2026, Alaska said Starlink on its 787s would be completed "soon".';
     const before = faq("2026-12-20T23:59:59Z");
     expect(before).toContain(
       "then expected its entire widebody fleet equipped by the fall of 2026."
@@ -227,7 +227,6 @@ describe("United's goals for the end of 2026", () => {
       routeTotals: { departures: 0, pairs: 0 },
       flightNumbers: [],
       flightNumbersScope: "all",
-      dataClock: clock,
       logClock: clock,
     } as unknown as AircraftTypePageData;
   };

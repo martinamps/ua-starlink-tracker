@@ -41,8 +41,7 @@ describe("fleetTargetSentence", () => {
     for (const now of CLOCKS) {
       const said = fleetTargetSentence("AS", "Alaska", now);
       expect(said).toContain(target?.statedWords as string);
-      expect(said).toContain("Aug 20, 2025");
-      expect(said).not.toContain("end of 2027");
+      expect(said).toContain("Apr 20, 2026");
     }
   });
 });

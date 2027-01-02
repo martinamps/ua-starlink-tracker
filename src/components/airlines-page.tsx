@@ -22,13 +22,17 @@ import {
   type LeadCount,
   checkedPlaneByPlane,
   countingMethodSentences,
+  figureDatesNote,
   leadCountAge,
   leadCountCredit,
   leadCountUnit,
   listedLead,
+  onOurList,
+  ourCountDate,
   ownCountAsOf,
   partlyByType,
   publishedCount,
+  rowLead,
   statedLead,
   trackedAirlineOrder,
   trackingMethod,
@@ -40,6 +44,7 @@ import {
   type WifiPhase,
   airlineHomeUrl,
   airlineSlug,
+  hubLookupAirlines,
 } from "../airlines/registry";
 import {
   type AirlineFactsEntry,
@@ -49,13 +54,17 @@ import {
   factStamp,
   factsStamp,
   formatFactDate,
+  rolloutTally,
 } from "../airlines/rollout-facts";
 import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
+import { qatarOperatedNumbers } from "../api/qatar-operated";
 import type { PerAirlineStat } from "../types";
 import {
+  ChartLeadLine,
   completeScope,
   factsPageStage,
   factsStage,
+  recentInstallsText,
   shareIsPublishable,
   stageTone,
   trackedPageLabel,
@@ -65,6 +74,7 @@ import {
 import { StatedCountsSection } from "./charts/count-lines";
 import { FlightSearchForm } from "./flight-search-form";
 import {
+  AIRCRAFT_LIST_ANCHOR,
   ButtonLink,
   Chip,
   ClientScriptTag,
@@ -789,7 +799,9 @@ function TrackerCta({ overview }: { overview: AirlineOverview }) {
   // No live dedicated site and not on the hub homepage either (publicInHub
   // false) → nothing honest to funnel to yet.
   if (!trackerHost && !cfg.publicInHub) return null;
-  const href = trackerHost ? `https://${trackerHost}/` : airlineHomeUrl(cfg.code);
+  const href = trackerHost
+    ? `https://${trackerHost}/`
+    : `${airlineHomeUrl(cfg.code)}#${AIRCRAFT_LIST_ANCHOR}`;
   const label = trackerHost
     ? `${cfg.shortName} Starlink Tracker →`
     : `${cfg.shortName} flights on the homepage →`;
@@ -871,7 +883,7 @@ type StageInfo = ReturnType<typeof factsStage>;
 /** A stage pill in a roster. It may take two lines where its column is
  * narrow, but as one box (a wrapping inline pill drew each line as its own
  * strip of highlight) and, beside the name, only before its scope:
- * "Complete" over "(first 8 787s)", where free to wrap anywhere it took more
+ * "Complete" over "(first eight 787s)", where free to wrap anywhere it took more
  * lines. Under the name a stacked row at large text can be narrower than the
  * scope, so there it may wrap at any space. Its label as
  * one line was what set the roster wider than a 320px phone's panel, cutting
@@ -944,17 +956,40 @@ function EquippedCell({ o }: { o: AirlineOverview }) {
       </>
     );
   }
+  const { n, total, own } = rowLead(stat);
+  const ourDate = ourCountDate(stat).replace(/^, /, "");
+  // Short lines, as the airline's own figures above and below it stack.
+  const credit = own && (
+    <>
+      <span className="block text-xs text-muted">per {cfg.shortName}</span>
+      <span className="block text-xs text-muted">
+        <Dated text={ownCountAsOf(own)} />
+      </span>
+      <span className="mt-1 block text-xs text-muted text-balance">{onOurList(stat)}</span>
+      {ourDate && (
+        <span className="block text-xs text-muted">
+          <Dated text={ourDate} />
+        </span>
+      )}
+    </>
+  );
   if (shareIsPublishable(cfg, stat)) {
     return (
       <>
         <span className="whitespace-nowrap">
-          {fmt(stat.starlink)} of {fmt(stat.total)}
+          {fmt(n)} of {fmt(total)}
         </span>{" "}
-        <span className="text-muted">({pct(stat.starlink, stat.total)})</span>
+        <span className="text-muted">({pct(n, total)})</span>
+        {credit}
       </>
     );
   }
-  return <>{fmt(stat.starlink)}</>;
+  return (
+    <>
+      {fmt(n)}
+      {credit}
+    </>
+  );
 }
 
 export function AirlinesIndexPage({
@@ -996,7 +1031,11 @@ export function AirlinesIndexPage({
   const summed = airlines
     .filter((o) => publishedCount(o.cfg, o.stat.starlink).basis === "type-sum")
     .map((o) => o.cfg.shortName);
-  const scopeNotes = airlines.flatMap((o) => (o.scopeNote ? [o.scopeNote] : []));
+  const datesNote = figureDatesNote(airlines);
+  const scopeNotes = [
+    ...(datesNote ? [datesNote] : []),
+    ...airlines.flatMap((o) => (o.scopeNote ? [o.scopeNote] : [])),
+  ];
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
       <PageHeader
@@ -1049,6 +1088,9 @@ export function AirlinesIndexPage({
                 </Td>
                 <Td numeric className={`${FIT.tracked.beside} text-secondary`}>
                   {(o.stat.installs30d ?? 0) > 0 ? `+${fmt(o.stat.installs30d ?? 0)}` : "–"}
+                  {(o.stat.installs30d ?? 0) > 0 && rowLead(o.stat).own && (
+                    <span className="block text-xs text-muted">on our list</span>
+                  )}
                 </Td>
               </tr>
             ))}
@@ -1328,16 +1370,21 @@ function freeLine(entry: AirlineFactsEntry) {
 }
 
 /** Joins the airline's own count, quoted in the summary, to the count card's:
- * whose each figure is, of which date, and what the airline's counts. */
-function OwnFigureNote({ cfg, entry }: { cfg: AirlineConfig; entry: AirlineFactsEntry }) {
+ * whose each figure is, of which date, and what the airline's counts. Under a
+ * chart's figure the line above it (ChartLeadLine) has said whose that is. */
+function OwnFigureNote({
+  cfg,
+  entry,
+  ours,
+}: { cfg: AirlineConfig; entry: AirlineFactsEntry; ours: boolean }) {
   const own = entry.ownFigure;
   const fact = own ? heldFact(entry, own.source) : null;
   if (!own || !fact) return null;
   const stamp = factStamp(fact);
   return (
     <p className="text-sm text-secondary leading-relaxed mb-2" data-own-figure="">
-      This is our count today{checkedPlaneByPlane(cfg) ? ", checked plane by plane" : ""}. The “
-      {own.words}” above is {own.owner}'s own figure, {stamp.label}{" "}
+      {ours && <>This is our count today{checkedPlaneByPlane(cfg) ? ", plane by plane" : ""}. </>}
+      The “{own.words}” above is {own.owner}'s own figure, {stamp.label}{" "}
       <span className="whitespace-nowrap">{formatFactDate(stamp.date)}</span>
       {own.counts ? `, and counts ${own.counts}` : ""}.
     </p>
@@ -1374,6 +1421,7 @@ export function AirlineDetailPage({
   // counts only tails we hold rows for and would quote a higher share.
   const fleet = stat.total;
   const showBlended = fleet > 0 && !phases;
+  const lead = rowLead(stat);
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
       {/* The page opens with the answer, then what the airline has said, dated.
@@ -1403,25 +1451,30 @@ export function AirlineDetailPage({
           {showBlended && (
             <StatValue
               className="mb-2"
-              unit={`of ${fmt(fleet)} aircraft · ${pct(stat.starlink, fleet)}`}
+              unit={`of ${fmt(lead.total)} aircraft · ${pct(lead.n, lead.total)}`}
             >
-              {fmt(stat.starlink)}
+              {fmt(lead.n)}
             </StatValue>
           )}
-          {showBlended && facts && <OwnFigureNote cfg={cfg} entry={facts} />}
+          {showBlended && (
+            <ChartLeadLine
+              cfg={cfg}
+              stat={stat}
+              className="text-sm text-secondary leading-relaxed mb-2"
+            />
+          )}
+          {showBlended && facts && <OwnFigureNote cfg={cfg} entry={facts} ours={!lead.own} />}
           {showBlended && overview.scopeNote && (
             <p className="text-xs text-muted mb-2">{overview.scopeNote}</p>
           )}
           {fleet === 0 && <p className="text-sm text-muted">No per-aircraft data yet.</p>}
           {phases && <PhaseTable phases={phases} heading />}
           {showBlended && (stat.installs30d ?? 0) > 0 && (
-            <div className="text-xs text-secondary mb-1">
-              +{fmt(stat.installs30d ?? 0)} in the last 30 days
-            </div>
+            <div className="text-xs text-secondary mb-1">{recentInstallsText(stat)}</div>
           )}
           <p className="text-sm text-muted leading-relaxed mt-3">
             {checkedPlaneByPlane(cfg)
-              ? `Checked plane by plane against ${cfg.verifySite}.`
+              ? `Counted plane by plane, from our checks of ${cfg.verifySite} and a community fleet sheet.`
               : partlyByType(cfg)
                 ? `Part of the fleet follows aircraft type, per ${cfg.shortName}'s announcements. ${restOfFleetNote(cfg)}`
                 : `Status follows aircraft type, per ${cfg.shortName}'s announcements.`}
@@ -1513,6 +1566,26 @@ export function factsHeadline(entry: AirlineFactsEntry): string {
   }
 }
 
+/**
+ * "We can't check single Emirates flights.": under the summary of an airline
+ * that flies or installs Starlink and whose flights the hub's lookup doesn't
+ * answer, since the menu's "Check a flight" and the links below it read as if
+ * it did. Kept out of the summary, which search results show. Null where
+ * there is a check, and where nothing flies.
+ */
+export function noFlightCheckLine(entry: AirlineFactsEntry): string | null {
+  if (rolloutTally([entry]).flying === 0) return null;
+  if (hubLookupAirlines().some((a) => a.iata === entry.iata)) return null;
+  // A group's page speaks for each of its airlines, and none has a check.
+  const airline = entry.brandCodes
+    ? entry.name.replace(/ \(.*\)$/, "")
+    : (entry.titleName ?? entry.shortName);
+  const answered = qatarOperatedNumbers(entry.iata);
+  return answered
+    ? `We can check ${answered}, but no other ${airline} flight.`
+    : `We can't check single ${airline} flights.`;
+}
+
 export function AirlineFactsPage({
   site,
   entry,
@@ -1533,12 +1606,21 @@ export function AirlineFactsPage({
   currentPath?: string;
 }) {
   const rowIds = brandFactIds(entry);
+  const noCheck = noFlightCheckLine(entry);
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
       <PageHeader
         title={factsHeadline(entry)}
         figure={leadFigure(entry, today)}
-        dek={entry.summary}
+        dek={
+          noCheck ? (
+            <>
+              {entry.summary} {noCheck}
+            </>
+          ) : (
+            entry.summary
+          )
+        }
       />
       {flightBox && <FlightBoxPanel site={site} box={flightBox} />}
       <GroupBrandsPanel entry={entry} rowIds={rowIds} />

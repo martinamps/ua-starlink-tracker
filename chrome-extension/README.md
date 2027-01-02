@@ -85,7 +85,7 @@ depends on the airline:
   80% bar, because its figure is only the weakest leg's. So does a flight
   number read from the card's text when its itinerary data can't be read,
   because that can be one leg of a connection, and so does United Express
-  (UA3000-6999), which flew Starlink only 52-63% of the time when given about
+  (UA3000-6379), which flew Starlink only 52-63% of the time when given about
   70%.
 - **Alaska** — no per-flight history, but the subfleet a flight number belongs
   to has one equipped share, so predicted badges show at any date for the
@@ -140,7 +140,7 @@ depends on the airline:
   depending on your aircraft and route"), taken from the tracker's answer. No
   other airline's request carries `aircraft_type`.
 - **Qatar** — no tail-level data, but Qatar publishes the scheduled aircraft
-  type about a week ahead (selected routes only). Inside that window an A350 or
+  type about 6 days ahead (selected routes only). Inside that window an A350 or
   777-200LR shows green "Starlink (installed)", because Qatar reports those
   fleets fully fitted. A 777-300ER or 787-8 shows a gray "Starlink ~NN%"
   instead: a few named aircraft of each type aren't confirmed fitted, Qatar

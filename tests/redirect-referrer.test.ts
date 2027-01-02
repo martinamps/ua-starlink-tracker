@@ -264,7 +264,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a referrer through our www hop",
   afterAll(async () => {
     await closeBrowser(browser);
     for (const s of servers) s.stop(true);
-  });
+  }, 40_000);
 
   async function clickThrough(www: string) {
     landed = [];

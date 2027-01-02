@@ -16,6 +16,7 @@ import {
   programmeHeadlineWithChart,
   storedMainlineEvidence,
 } from "../src/database/airline-count";
+import { logFlightAssignments } from "../src/database/assignment-log";
 import { CHART_MAX_HEADLINE_AGE_DAYS, utcDay } from "../src/database/chart-bounds";
 import { refreshFleetMeta } from "../src/database/database";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
@@ -44,7 +45,7 @@ const CHART: Array<[string, string, string]> = [
 ];
 
 const chartHtml = () =>
-  `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+  `<p>This chart was last updated on ${newsroom(day(-20))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${CHART.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 
@@ -104,7 +105,7 @@ describe("the chart's gap, type by type", () => {
     const db = await seeded();
     const gaps = airlineChartGaps(db, "AS");
     if (!gaps) throw new Error("gaps missing");
-    expect(gaps.asOf).toBe(day(-30));
+    expect(gaps.asOf).toBe(day(-20));
     expect(gaps.types.map((t) => t.family)).toEqual(["B737-MAX9"]);
     const [max9] = gaps.types;
     expect(max9.connected).toBeGreaterThan(max9.named);
@@ -119,7 +120,7 @@ describe("the chart's gap, type by type", () => {
     const none = airlineChartGaps(db, "AS");
     if (!none) throw new Error("gaps missing");
     expect(typeGapSentences(AIRLINES.AS, none)).toMatch(
-      /^Alaska counts \d+ of its \d+ 737 MAX 9s with Starlink \(its chart of [A-Z][a-z]{2} \d{1,2}, \d{4}\)\. It doesn't say which aircraft, so we list none by tail yet\.$/
+      /^Alaska counts \d+ of its \d+ Boeing 737 MAX 9s with Starlink \(its chart of [A-Z][a-z]{2} \d{1,2}, \d{4}\)\. It doesn't say which aircraft, so we list none by tail yet\.$/
     );
     expect(mainlineChartNote(AIRLINES.AS, none)).toMatch(
       /^named by tail; Alaska counts \d+ as of [A-Z][a-z]{2} \d{1,2}, \d{4}$/
@@ -138,7 +139,7 @@ describe("the chart's gap, type by type", () => {
     const two = airlineChartGaps(db, "AS");
     if (!two) throw new Error("gaps missing");
     expect(typeGapSentences(AIRLINES.AS, two)).toMatch(
-      /^Alaska counts \d+ of its \d+ 737 MAX 8s and \d+ of its \d+ 737 MAX 9s with Starlink \(its chart of [^)]+\)\. It doesn't say which aircraft, and by tail we list \d+ of the 737 MAX 8s and none of the 737 MAX 9s\.$/
+      /^Alaska counts \d+ of its \d+ Boeing 737 MAX 8s and \d+ of its \d+ Boeing 737 MAX 9s with Starlink \(its chart of [^)]+\)\. It doesn't say which aircraft, and by tail we list \d+ of the 737 MAX 8s and none of the 737 MAX 9s\.$/
     );
   });
 
@@ -239,7 +240,7 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
         String(n - connected[i]),
       ]),
     ];
-    const html = `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(day(-20))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
@@ -256,19 +257,25 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
   const FEW_ANSWER =
     "No. All regional E175s have it, but we can name only 12 of 200 mainline aircraft with it, so most 737 flights don't yet.";
   const DATED = "as of [A-Z][a-z]{2} \\d{1,2}, \\d{4}";
+  // With a chart to date it by, the line under the H1 says it, and the header's
+  // second sentence doesn't say it again.
+  const FEW_OPENING =
+    /As of [A-Z][a-z]+ \d{1,2}, \d{4}, every regional E175 has Starlink, by Alaska's count\. Most 737s don't yet\./;
 
   test("at today's share, a chart a few jets ahead leaves both sentences as they were", async () => {
     const db = await rollout([12, 4, 0]);
     expect(airlineChartGaps(db, "AS")?.mainline).toEqual({ connected: 16, named: NAMED });
     const home = await homeOf(db);
-    expect(home).toContain(FEW_INTRO);
+    expect(home).toMatch(FEW_OPENING);
+    expect(home).not.toContain(FEW_INTRO);
     expect(home).toContain(FEW_ANSWER);
     expect(home).not.toContain("by Alaska's own count");
   });
 
   test("with no chart ahead of the named tails, the sentences are the same", async () => {
     const home = await homeOf(await rollout([12, 0, 0]));
-    expect(home).toContain(FEW_INTRO);
+    expect(home).toMatch(FEW_OPENING);
+    expect(home).not.toContain(FEW_INTRO);
     expect(home).toContain(FEW_ANSWER);
   });
 
@@ -373,7 +380,7 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
   test("with no mainline jet on the fleet list the page names no share of them", async () => {
     const db = makeSyntheticDb();
     seedRoster(db, "Embraer E175LR", 3, "6", "horizon");
-    const html = `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(day(-20))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody><tr><td>Embraer 175</td><td>3</td><td>Update complete</td></tr></tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
@@ -415,7 +422,7 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
         return k === null ? [] : [[chartName, k ? String(k) : "-", String(n - k)]];
       }),
     ];
-    const html = `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(day(-20))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
@@ -484,6 +491,23 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
     }
   });
 
+  // Alaska's chart has no row for its 737-700s, so "none is connected yet" isn't
+  // its word on them: the line gives ours, that we know of none, and the reason.
+  const LEFT_OUT =
+    /We know of no Alaska 737-700 with Starlink; Alaska's chart leaves that type out\./;
+
+  test("the 737-700, which the chart leaves out, is said to be unknown to us, on every surface", async () => {
+    const db = await fleet([12, 4, 0, 0, 0]);
+    seedRoster(db, "Boeing 737-700", 3, "3", "mainline");
+    for (const [where, text] of Object.entries(await surfaces(db))) {
+      expect(text, where).toMatch(LEFT_OUT);
+      expect(text, where).not.toMatch(/no [^.]*737-700[^.]* is connected yet/);
+    }
+    name(db, "N300AS", "Boeing 737-700");
+    for (const [where, text] of Object.entries(await surfaces(db)))
+      expect(text, where).not.toMatch(/We know of no Alaska 737-700/);
+  });
+
   test("a chart past its headline age says nothing of any type", async () => {
     const db = await fleet([12, 4, 0, 0, 0]);
     db.run(
@@ -491,7 +515,10 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
     );
     expect(storedMainlineEvidence(db, "AS").chart).toBe("refused");
     const all = await surfaces(db);
-    for (const [where, text] of Object.entries(all)) expect(text, where).not.toMatch(NONE_YET);
+    for (const [where, text] of Object.entries(all)) {
+      expect(text, where).not.toMatch(NONE_YET);
+      expect(text, where).not.toMatch(LEFT_OUT);
+    }
   });
 
   test("outside a request nothing is checked, so no type is named", () => {
@@ -508,5 +535,49 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
         () => AIRLINES.AS.rollout.phaseNote
       )
     ).toContain(TYPED);
+  });
+});
+
+describe("a route page with no likely nonstop", () => {
+  const typeLine = async (types: string[]) => {
+    const db = await seeded();
+    const now = Math.floor(LOADED_MS / 1000);
+    types.forEach((tail, i) => {
+      for (let d = 1; d <= 6; d++) {
+        logFlightAssignments(
+          db,
+          "AS",
+          tail,
+          [
+            {
+              flight_number: `AS${340 + i}`,
+              departure_airport: "ATL",
+              arrival_airport: "SEA",
+              departure_time: now - d * 86400 + i * 3600,
+              arrival_time: now - d * 86400 + (i + 5) * 3600,
+            },
+          ],
+          now
+        );
+      }
+    });
+    const res = await createApp(db).dispatch(
+      new Request(`https://${AS_HOST}/route-planner/ATL/SEA`, {
+        headers: { Host: AS_HOST, Accept: "text/html" },
+      })
+    );
+    const html = (await res.text()).replace(/<!-- -->/g, "").replace(/<[^>]+>/g, "");
+    expect(html.includes("seen in the past week")).toBe(true);
+    return html.match(/(This nonstop flies|These nonstops fly) the [^.]*\./)?.[0];
+  };
+
+  test("counts the types behind it where we count each one", async () => {
+    expect(await typeLine(["N500AS"])).toBe(
+      "This nonstop flies the 737-800 (0 of 2 have Starlink)."
+    );
+  });
+
+  test("names no type where the chart alone counts another's", async () => {
+    expect(await typeLine(["N500AS", "N900AS"])).toBeUndefined();
   });
 });

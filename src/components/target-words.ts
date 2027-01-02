@@ -119,7 +119,8 @@ export function standingSentence(
 /** "by Dec 31, 2027" beside a target's day. Where the airline's own words
  * are stored (`statedWords`) and name only a year, the day is our reading of
  * them ("by 2027" read to its last day), so the year comes first and the day
- * is said as ours: "by 2027 (read as Dec 31, 2027)". It once read "counted
+ * is said as ours: "by 2027 (read as Dec 31, 2027)". Words that say "the end
+ * of 2027" name the day themselves. It once read "counted
  * to Dec 2027", which beside a figure ("379 counted to Dec 2027") read as a
  * count so far, and after the day as "379 was counted to". `verb` replaces
  * "by" ("targeted by"). */
@@ -128,7 +129,9 @@ export function byDay(
   day: string,
   verb = "by"
 ): string {
-  if (!target.statedWords || !target.deadline.endsWith("-12-31")) return `${verb} ${day}`;
+  const words = target.statedWords;
+  if (!words || /\bend of 20\d\d\b/.test(words) || !target.deadline.endsWith("-12-31"))
+    return `${verb} ${day}`;
   return `${verb} ${target.deadline.slice(0, 4)} (read as ${day})`;
 }
 

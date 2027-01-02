@@ -25,8 +25,12 @@
  *     equipped until the note lapses or we observe Starlink. A note never
  *     outranks an observation, so a stranger's cell can only withdraw the
  *     sheet's own unobserved listing; an induction note yields to a single
- *     Starlink read, since the jet can't be flying with it otherwise.
+ *     Starlink read, since the jet can't be flying with it otherwise. Nor
+ *     does a United listing count while the listing rule holds it: listed for
+ *     less than a day, or with something else against it
+ *     (database/listing-rule.ts, starlink_planes.listing_hold).
  *  5. listed (sheet, discovery, type rule, community guide), not yet observed.
+ *     On United, whose site our checks read, a reader is told "Probably".
  *     Not our own fit-line listing (FIT_LINE_GID): until our checks settle
  *     Starlink on it, that one counts only as 7.
  *  6. not listed, but united_fleet says 'confirmed' (a settle the listing
@@ -600,7 +604,7 @@ export const UNITED_STARLINK_READ_WHERE = `tail_confirmed = 1 AND has_starlink =
   AND source = 'united' AND error IS NULL`;
 
 /** The same for a clean read of something other than Starlink on united.com. */
-const UNITED_OTHER_READ_WHERE = `tail_confirmed = 1 AND has_starlink = 0
+export const UNITED_OTHER_READ_WHERE = `tail_confirmed = 1 AND has_starlink = 0
   AND source = 'united' AND error IS NULL`;
 
 /**
@@ -632,6 +636,12 @@ export function modHoldSql(tailExpr: string, airlineExpr: string): string {
     )`;
 }
 
+/** SQL: the unobserved listing aliased `sp` doesn't count yet (evidence 4): a
+ * hangar note, or the listing rule's own hold (database/listing-rule.ts). */
+export function listingHeldSql(sp: string): string {
+  return `(${sp}.listing_hold IS NOT NULL OR ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)})`;
+}
+
 /**
  * SQL: the starlink_planes row aliased `sp` is equipped (evidence 3, 5 or 7).
  * Correlated on the tail, so it embeds anywhere `sp` is in scope. Never NULL:
@@ -651,7 +661,7 @@ export function equippedSql(sp: string): string {
  */
 export function lastingEquippedSql(sp: string): string {
   return `((${sp}.verified_wifi IS 'Starlink'
-      OR (${sp}.verified_wifi IS NULL AND NOT ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)}))
+      OR (${sp}.verified_wifi IS NULL AND NOT ${listingHeldSql(sp)}))
     AND NOT ${fitLineUnconfirmedSql(sp)}
     AND NOT EXISTS (
       SELECT 1 FROM united_fleet ${NEG}
@@ -726,7 +736,7 @@ export function observedStarlinkSql(tailExpr: string, airlineExpr: string): stri
  */
 export function inModListingSql(sp: string, neg: string): string {
   return `(${sp}.verified_wifi IS NULL AND ${neg}.tail_number IS NULL
-         AND ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)}
+         AND ${listingHeldSql(sp)}
          AND NOT ${shopExitSql(sp)})`;
 }
 

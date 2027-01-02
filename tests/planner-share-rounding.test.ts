@@ -52,7 +52,9 @@ const UNSEEN_ONLY = [
 const NEVER_FITTED = "UA1900";
 const hoursOf = (a: string, b: string) => HOURS[`${a}-${b}`] ?? HOURS[`${b}-${a}`];
 /** A pair with a flown duration and no flight on the schedule: its baseline is
- * the mainline share itself, with no flight number. */
+ * the mainline share itself, with no flight number. A Starlink plane flew it
+ * the other way this week; with none either way the baseline gives no share
+ * (tests/starlink-unseen-route.test.ts). */
 const NO_SCHEDULE: [string, string] = ["SEA", "BOS"];
 /** Never flown nonstop; connects over DEN. */
 const NO_NONSTOP: [string, string] = ["LAX", "EWR"];
@@ -214,6 +216,22 @@ function seed(): Database {
     checked.run(bare.mainline(), now - (k + 1) * 86400, 0, "Viasat", NEVER_FITTED);
   }
   flown.run("UA77", NO_SCHEDULE[0], NO_SCHEDULE[1], 5.2 * 3600, now - 60 * 86400, now - 3600);
+  const back = now - 2 * 86400;
+  logFlightAssignments(
+    db,
+    "UA",
+    fitted.mainline(),
+    [
+      {
+        flight_number: "UA78",
+        departure_airport: NO_SCHEDULE[1],
+        arrival_airport: NO_SCHEDULE[0],
+        departure_time: back,
+        arrival_time: back + 6 * 3600,
+      },
+    ],
+    back - 3600
+  );
   return db;
 }
 
@@ -453,7 +471,7 @@ describe("a flight number with no history prints one percent everywhere", () => 
         } as never,
         false
       );
-      return /Nonstop baseline: ~(\S+) Starlink/.exec(out.innerHTML)?.[1];
+      return /Nonstop: ~(\S+) Starlink/.exec(out.innerHTML)?.[1];
     };
     expect(line(0.297, 0)).toBe("29%");
     expect(line(0.297, 6)).toBe("30%");
