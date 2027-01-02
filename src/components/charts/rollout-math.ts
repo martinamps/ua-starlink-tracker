@@ -13,7 +13,7 @@ import {
   type TargetProjection,
   openMonth,
 } from "../../utils/install-rate";
-import { byDay } from "../target-words";
+import { byDay, reachedSince, stoodAtDeadline } from "../target-words";
 import { fmt, monthYear, probLabel } from "../ui/format";
 
 const DAY_MS = 86_400_000;
@@ -513,7 +513,9 @@ export function chartDescription(
   const conditional = [
     ...passed.flatMap(({ p }) =>
       p.remaining > 0 && p.projectedMonths && condition !== null
-        ? [`${fmt(p.targetCount)} reached ${projectedWords(p.projectedMonths)}.`]
+        ? [
+            `${p.target.ownResult ? `our count reaches ${fmt(p.targetCount)}` : `${fmt(p.targetCount)} reached`} ${projectedWords(p.projectedMonths)}.`,
+          ]
         : []
     ),
     ...open.map(
@@ -545,6 +547,11 @@ export function chartDescription(
       const was = `${fmt(p.targetCount)} was ${byDay(p.target, formatFactDate(p.target.deadline), "targeted by")}`;
       // No count of ours for that day: the date alone, and whether it is met now.
       if (!at) return `${was}${p.remaining === 0 ? "; our count has reached it" : ""}.`;
+      // The airline's own figure first, in the words the page gives it.
+      if (p.target.ownResult) {
+        const met = reachedSince(p);
+        return `${was}: ${stoodAtDeadline(p, airlineName)}${met ? `; ${met}` : ""}.`;
+      }
       const short = at.short > 0 ? `, ${fmt(at.short)} short` : "";
       const since = at.short > 0 && p.remaining === 0;
       // No stored count: the read-back, said as one (target-words.ts).

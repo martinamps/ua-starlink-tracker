@@ -37,6 +37,7 @@ import {
   WRAP_AT_LARGE_TEXT,
 } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
+import { OwnResultSource } from "./own-result-source";
 import { quietListSentence } from "./quiet-list";
 import {
   byDay,
@@ -101,6 +102,9 @@ const VERDICT_TONE: Record<TargetVerdict, { label: string; tone: Tone }> = {
  * says so, never a bare "Reached". A read-back shows neither, and keeps
  * "Date passed". */
 function verdictPill(p: TargetProjection): { label: string; tone: Tone } {
+  // Beside the airline's own figure, the day our count got there is no word on
+  // when the airline did.
+  if (p.over && p.target.ownResult) return VERDICT_TONE.date_passed;
   return p.atDeadline?.basis === "stored" && reachedSince(p)
     ? { label: "Reached after its date", tone: "neutral" }
     : VERDICT_TONE[p.verdict];
@@ -134,11 +138,14 @@ export function targetStatus(
     // Met, and no count of ours for the day itself: not said as met by it.
     return over ? `${due} · reached (we hold no count for that day)` : `${due} · reached`;
   }
-  const togo = `${fmt(p.remaining)} to go${over ? " now" : ""}`;
+  // Beside the airline's own figure, what is left is said as our count's.
+  const own = over && p.target.ownResult;
+  const togo = `${fmt(p.remaining)} to go${over ? " now" : ""}${own ? " by our count" : ""}`;
   const parts = stood ? [due, stood, togo] : [due, togo];
   const condition = paceCondition(stats);
   if (p.projectedMonths && condition) {
-    parts.push(`reached ${projectedWords(p.projectedMonths)} ${condition}`);
+    const reached = own ? "our count reaches it" : "reached";
+    parts.push(`${reached} ${projectedWords(p.projectedMonths)} ${condition}`);
   } else if (p.beyondHorizon && condition) {
     parts.push(`more than four years out at ${measuredPaceText(stats)}`);
   }
@@ -158,6 +165,7 @@ function TargetRow({
   exclusionNote: string | null;
 }) {
   const verdict = verdictPill(p);
+  const own = p.over ? p.target.ownResult : undefined;
   return (
     <li className="border-b border-subtle py-3 last:border-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -168,6 +176,12 @@ function TargetRow({
         <Pill tone={verdict.tone}>{verdict.label}</Pill>
       </div>
       <p className="mt-1 text-sm text-secondary">{targetStatus(p, stats, shortName)}</p>
+      {own && (
+        <p className="mt-1 text-sm text-secondary">
+          We count plane by plane, by tail number, so our count and {shortName}'s can differ on the
+          same day.
+        </p>
+      )}
       {/* A target stated over two carriers is measured over those two, both
           halves of the ratio, so the page names the roster. Where one of the
           two is known only by aircraft type, the sum is no count of aircraft
@@ -203,6 +217,7 @@ function TargetRow({
         >
           {p.target.source.title}
         </a>
+        {own && <OwnResultSource airline={shortName} own={own} />}
       </p>
     </li>
   );

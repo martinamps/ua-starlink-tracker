@@ -33,6 +33,9 @@ import {
   zeroFillMonths,
 } from "../src/utils/install-rate";
 import { addFleet, bodyOf, makeSyntheticDb, openSnapshot } from "./helpers";
+import { beforeUnitedAnswers } from "./target-fixture";
+
+beforeUnitedAnswers();
 
 const NOW = Date.parse("2026-06-15T00:00:00Z");
 

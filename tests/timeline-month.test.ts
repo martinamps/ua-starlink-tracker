@@ -26,6 +26,9 @@ import {
   monthFirsts,
 } from "../src/utils/month-account";
 import { addFleet, bodyOf, makeFreshDb, readableText } from "./helpers";
+import { beforeUnitedAnswers } from "./target-fixture";
+
+beforeUnitedAnswers();
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;

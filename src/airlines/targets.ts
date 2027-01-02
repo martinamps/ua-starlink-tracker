@@ -25,6 +25,13 @@
 import { error as logError } from "../utils/logger";
 import { ALASKA_FLEET_TARGET } from "./alaska-fleet-target";
 import type { KnownAirlineCode } from "./registry";
+import { airlineFigureFor } from "./rollout-facts";
+
+export interface OwnResult {
+  words: string;
+  statedOn: string;
+  source: { title: string; url: string };
+}
 
 export interface RolloutTargetDef {
   /** What the airline committed to, in its own terms. */
@@ -60,6 +67,13 @@ export interface RolloutTargetDef {
    * airline did ("by 2027" is not "by the end of 2027"). */
   statedWords?: string;
   source: { title: string; url: string };
+  /** The airline's own count for the deadline's day, given once that day was
+   * over ("more than 850 aircraft"). Every sentence on how the target came out
+   * then gives it in front of our count (target-words.ts): ours alone would
+   * leave "65 short" standing after the airline had said how it came out.
+   * Never typed here: rolloutTargets() reads it from the timeline fact that
+   * has `figureFor` (rollout-facts.ts). */
+  ownResult?: OwnResult;
 }
 
 // United's own newsroom (united.com/…/announcements/cision-*) blocks automated
@@ -92,7 +106,7 @@ const AS_Q2_2026_SUPPLEMENTAL = {
 // Southwest has also stated a target (300+ aircraft by end of 2026) but is
 // not a tracked airline here — no observed install data exists to measure it
 // against, so it deliberately has no entry until it becomes a tenant.
-const ROLLOUT_TARGETS: Record<KnownAirlineCode, RolloutTargetDef[]> = {
+const ROLLOUT_TARGETS: Record<KnownAirlineCode, Omit<RolloutTargetDef, "ownResult">[]> = {
   UA: [
     {
       // "We'll have more than 880 aircraft equipped with Starlink by the end of
@@ -169,15 +183,24 @@ const ROLLOUT_TARGETS: Record<KnownAirlineCode, RolloutTargetDef[]> = {
  * throw here would 500 the whole site instead of degrading one page. The real
  * invariant — every registered airline has a decided entry — is a compile
  * error via Record<KnownAirlineCode, …> and is asserted in the tests; a
- * runtime miss is logged so it cannot pass silently.
+ * runtime miss is logged so it cannot pass silently. A stated count carries
+ * the airline's own figure for its day from the date the airline gave it.
  */
-export function rolloutTargets(code: string): RolloutTargetDef[] {
+export function rolloutTargets(code: string, nowMs: number = Date.now()): RolloutTargetDef[] {
   const targets = (ROLLOUT_TARGETS as Record<string, RolloutTargetDef[]>)[code];
   if (targets === undefined) {
     logError(`no rollout-target entry for airline ${code} — add one to ROLLOUT_TARGETS`);
     return [];
   }
-  return targets;
+  return targets.map((t) => {
+    const said = airlineFigureFor(code, t.label, nowMs);
+    if (!said?.figureFor) return t;
+    const { label: title, url } = said.source;
+    return {
+      ...t,
+      ownResult: { words: said.figureFor.words, statedOn: said.date, source: { title, url } },
+    };
+  });
 }
 
 /** Codes with a decided entry — the set the config tests assert over. */

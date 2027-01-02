@@ -46,7 +46,9 @@ import { deadlinePassed } from "../src/utils/deadline";
 import { computeInstallRate } from "../src/utils/install-rate";
 import { computeMonthAccount } from "../src/utils/month-account";
 import { addFleet, bodyOf, makeFreshDb, snapshotInMemory } from "./helpers";
-import { afternoonRow, at, closingRow, plain } from "./target-fixture";
+import { afternoonRow, at, beforeUnitedAnswers, closingRow, plain } from "./target-fixture";
+
+beforeUnitedAnswers();
 
 const END_2026 = "2026-12-31";
 const DAY = 86_400_000;

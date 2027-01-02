@@ -14,7 +14,9 @@ import TimelinePage from "../src/components/timeline-page";
 import { createApp } from "../src/server/app";
 import { deadlinePassed } from "../src/utils/deadline";
 import { bodyOf, openSnapshot } from "./helpers";
-import { CLOCKS, plain, unitedAt } from "./target-fixture";
+import { CLOCKS, beforeUnitedAnswers, plain, unitedAt } from "./target-fixture";
+
+beforeUnitedAnswers();
 
 const targets = rolloutTimeline("UA")?.targets ?? [];
 const NEXT = "What's next";
@@ -91,7 +93,7 @@ describe("a passed target leaves What's next", () => {
 
   test("the instant after, the three 2026 rows have moved, each with what we hold", () => {
     const { next, passed } = sections(drawn(CLOCKS.jan1));
-    expect(rows(next).map((r) => r.by)).toEqual(["2027-09-22", "2027-12-31"]);
+    expect(rows(next).map((r) => r.by)).toEqual(["2027-06-01", "2027-09-22", "2027-12-31"]);
     expect(rows(passed).map((r) => r.by)).toEqual(["2026-12-31", "2026-12-31", "2026-12-31"]);
     const text = plain(passed);
     expect(text).toContain(

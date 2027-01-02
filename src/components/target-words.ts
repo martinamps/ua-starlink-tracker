@@ -6,7 +6,7 @@
  * it met its target. One wording, so the pace page, the timeline, the month
  * account, the home answer and the type pages cannot tell it five ways.
  */
-import { airlineFigureFor, formatFactDate } from "../airlines/rollout-facts";
+import { airlineFigureFor, formatFactDate, ownFigureSaid } from "../airlines/rollout-facts";
 import type { RolloutTargetDef } from "../airlines/targets";
 import { deadlineEndMs } from "../utils/deadline";
 import type { DeadlineStanding } from "../utils/install-rate";
@@ -67,6 +67,23 @@ function countForDay(
   return `we stored no count for ${day}; ${READ_BACK}, it comes to ${fmt(at.count)}${scope}`;
 }
 
+/** The airline's own count for a passed target's day, in front of ours:
+ * "United said on Jan 19, 2027 that it had more than 850 aircraft with
+ * Starlink on Dec 31, 2026; our count stood at 815 that day". Null until it is
+ * entered (`figureFor` on the airline's timeline). From then on how far our
+ * count was from the target goes unsaid: the airline has said how its own goal
+ * came out, and "65 short" beside that reads as a verdict on it. */
+function besideOwnResult(
+  p: PassedTarget,
+  at: DeadlineStanding,
+  shortName: string,
+  scope?: string
+): string | null {
+  const own = p.over ? p.target.ownResult : undefined;
+  if (!own) return null;
+  return `${ownFigureSaid(shortName, own, p.target.deadline)}; ${countForDay(p, at, { dayNamed: true, scope })}`;
+}
+
 /**
  * The count for the day against the target: "our count stood at 807 on Dec
  * 31, 2026, 73 short of United's more than 880"; "…, against United's more
@@ -81,6 +98,8 @@ export function stoodAtDeadline(
 ): string | null {
   const at = p.atDeadline;
   if (!at) return null;
+  const own = besideOwnResult(p, at, shortName, opts.scope);
+  if (own) return own;
   const quantity = targetQuantity(p, shortName);
   return `${countForDay(p, at, opts)}, ${
     at.short > 0 ? `${fmt(at.short)} short of ${quantity}` : `against ${quantity}`
@@ -89,11 +108,18 @@ export function stoodAtDeadline(
 
 /** For a target short on its day and met since. Stored: "reached Feb 14,
  * 2027", or "reached since" where the stored days do not show the day. On a
- * read-back no day is given: "today's count has reached it". Null for any
- * other target. */
+ * read-back no day is given: "today's count has reached it". Beside the
+ * airline's own figure it is said as our count's: "our count reached 880 on
+ * Feb 14, 2027". Null for any other target. */
 export function reachedSince(p: PassedTarget & { remaining: number }): string | null {
   const at = p.atDeadline;
   if (!at || at.short === 0 || p.remaining > 0) return null;
+  if (p.target.ownResult) {
+    const reached = `reached ${fmt(p.targetCount)}`;
+    return at.basis === "stored" && at.reachedOn
+      ? `our count ${reached} on ${formatFactDate(at.reachedOn)}`
+      : `our count has ${reached} since`;
+  }
   if (at.basis !== "stored") return "today's count has reached it";
   return at.reachedOn ? `reached ${formatFactDate(at.reachedOn)}` : "reached since";
 }
@@ -143,11 +169,12 @@ export const deadlineWords = (deadline: string) =>
  * the target: "our count stood at 804 on Dec 31, 2026, 76 short", then the
  * day it was reached where it has been since; a read-back in its own words.
  * Null with no count for that day. */
-function stoodBeside(p: PassedTarget & { remaining: number }): string | null {
+function stoodBeside(p: PassedTarget & { remaining: number }, shortName: string): string | null {
   const at = p.atDeadline;
   if (!at) return null;
   const since = reachedSince(p);
-  return `${countForDay(p, at)}${shortBy(at.short)}${since ? ` (${since})` : ""}`;
+  const stood = besideOwnResult(p, at, shortName) ?? `${countForDay(p, at)}${shortBy(at.short)}`;
+  return `${stood}${since ? ` (${since})` : ""}`;
 }
 
 /**
@@ -170,7 +197,7 @@ export function statedTargetsAnswer(
   );
   const ahead = interim.filter((p) => !p.over);
   const finish = `to finish the rollout by ${deadlineWords(whole.target.deadline)}`;
-  const stoodWhole = stoodBeside(whole);
+  const stoodWhole = stoodBeside(whole, shortName);
   const first = whole.over
     ? `${shortName}'s target was ${finish}${stoodWhole ? `: ${stoodWhole}` : ""}.`
     : `${shortName}'s target is ${finish}${ahead
@@ -179,7 +206,7 @@ export function statedTargetsAnswer(
   const passed = interim
     .filter((p) => p.over)
     .map((p) => {
-      const stood = stoodBeside(p);
+      const stood = stoodBeside(p, shortName);
       return `It expected ${p.target.countWords} by ${deadlineWords(p.target.deadline)}${
         stood ? `: ${stood}` : ""
       }.`;

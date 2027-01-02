@@ -139,6 +139,7 @@ import { withMainlineEvidence } from "../airlines/rollout-evidence";
 import {
   AIRLINE_FACTS,
   type AirlineFactsEntry,
+  type TimelineTarget,
   contentOnlyFacts,
   factsAliasTarget,
   factsForCode,
@@ -510,6 +511,7 @@ import {
   type DepartureSlot,
   PERMALINK_STALE_NOTE_DAYS,
   ROUTE_AIRPORT_RE,
+  bodyClassOf,
 } from "../database/database";
 import { type InstallDays, installDaysOnPage } from "../database/install-days";
 import { contradictingWifi, foundDay } from "../database/sql/equipped";
@@ -10541,6 +10543,7 @@ const timelinePage: Handler = (ctx) => {
   const pace = airlineInstallRate(ctx.getReader, cfg, Date.now());
   const starlinkCount = pace.stats.equipped;
   const first = timeline.milestones[0];
+  const closed = ctx.reader.getClosedYears();
   return renderSubPage(
     ctx,
     TimelinePage,
@@ -10570,6 +10573,13 @@ const timelinePage: Handler = (ctx) => {
       accent: pace.accentColor,
       accountMonths: accountMonths(ctx),
       accountYears: accountYears(ctx),
+      partCount: ({ part, by }: TimelineTarget) => {
+        const year = part && closed.find((c) => by === `${c.year}-12-31`);
+        return year
+          ? year.planes.filter((p) => bodyClassOf(normalizeAircraftType(p.aircraft)) === part.body)
+              .length
+          : null;
+      },
     }
   );
 };

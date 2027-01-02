@@ -48,6 +48,9 @@ import {
   yearRows,
 } from "./fixtures/year";
 import { bodyOf, jsonIsland, makeFreshDb, readableText } from "./helpers";
+import { beforeUnitedAnswers } from "./target-fixture";
+
+beforeUnitedAnswers();
 
 const UA = SITES.united.canonicalHost;
 const PATH = `/timeline/${YEAR}`;

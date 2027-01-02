@@ -230,7 +230,7 @@ function Header({
       {target?.asOf && (
         <p className="text-sm text-muted mt-3">
           {airline}'s stated target ({formatFactDate(target.asOf)}): {factText(target)}
-          {passedGoalSuffix(target)}
+          {passedGoalSuffix(target, Date.now(), fleetTargetNotes(target, def.slug, targetNotes))}
           {fleetTargetNotes(target, def.slug, targetNotes)}
           {def.retiring && ` ${def.retiring}`}
         </p>

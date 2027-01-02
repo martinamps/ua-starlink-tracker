@@ -32,6 +32,7 @@ import {
   CLOCKS,
   afternoonRow,
   at,
+  beforeUnitedAnswers,
   closingRow,
   listings,
   plain,
@@ -39,6 +40,8 @@ import {
   unitedAt,
   unitedPage,
 } from "./target-fixture";
+
+beforeUnitedAnswers();
 
 const HOUR = 3_600_000;
 

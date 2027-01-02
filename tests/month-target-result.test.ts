@@ -13,7 +13,16 @@ import { rolloutTargets } from "../src/airlines/targets";
 import TimelineMonthPage from "../src/components/timeline-month-page";
 import type { RecentInstall } from "../src/types";
 import { computeMonthAccount } from "../src/utils/month-account";
-import { CLOCKS, listings, plain, storedDays, unitedAt } from "./target-fixture";
+import {
+  CLOCKS,
+  beforeUnitedAnswers,
+  listings,
+  plain,
+  storedDays,
+  unitedAt,
+} from "./target-fixture";
+
+beforeUnitedAnswers();
 
 const END_2026 = "2026-12-31";
 

@@ -20,7 +20,9 @@ import { createApp } from "../src/server/app";
 import { closingCount } from "../src/utils/day-counts";
 import { deadlinePassed } from "../src/utils/deadline";
 import { bodyOf, openSnapshot } from "./helpers";
-import { CLOCKS, plain, unitedAt } from "./target-fixture";
+import { CLOCKS, beforeUnitedAnswers, plain, unitedAt } from "./target-fixture";
+
+beforeUnitedAnswers();
 
 const Q = "When will all United flights have Starlink?";
 const AHEAD =

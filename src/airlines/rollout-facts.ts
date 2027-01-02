@@ -24,6 +24,7 @@
 
 import { createHash } from "node:crypto";
 import { longDate } from "../components/ui/format";
+import type { BodyClass } from "../types";
 import { ALASKA_FLEET_TARGET } from "./alaska-fleet-target";
 import { READ_FACT_ENTERED } from "./read-fact-entries";
 import type { KnownAirlineCode } from "./registry";
@@ -159,6 +160,10 @@ interface RolloutFactBase {
 }
 
 export interface FactGoal {
+  /** The stated count (airlines/targets.ts) this goal is, by airline and
+   * label: once the airline gives its own figure for the day (`figureFor` on
+   * its timeline), the note gives that, and `since` is no longer said. */
+  count?: { code: KnownAirlineCode; target: string };
   /** The day after which the goal is behind us, YYYY-MM-DD: the last day its
    * own words cover or, where a fact of this entry reports it met sooner,
    * that day. Vague words are read late, so a goal is never called passed
@@ -486,6 +491,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-12-31",
+            count: { code: "UA", target: "More than 880 aircraft equipped" },
             since:
               "We hold no statement from United of how many aircraft had Starlink at the end of 2026.",
           },
@@ -512,6 +518,27 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           by: "airline",
         },
         aircraftPages: ["*"],
+      },
+      {
+        // The same release's goal for the summer, kept apart from its count: a
+        // later count replaces that one, not this. "Availability is expected to
+        // reach 61% by the end of 2026, 87% by June 1": the 61% is left out, as
+        // the November release below raised it to nearly 64%. On the call the
+        // next day United's chief executive gave it as a share of departures.
+        fact: "United says it expects Starlink to be available on 87% of its flights by June 1, 2027.",
+        asOf: "2026-10-20",
+        goals: [
+          {
+            by: "2027-06-01",
+            since:
+              "We hold no statement from United of the share of its flights that had Starlink on June 1, 2027.",
+          },
+        ],
+        source: {
+          label: "United Q3 2026 results (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/united-delivers-record-17-revenue-growth-in-q3-and-expects-record-q4-revenue-growth-underpinned-by-accelerating-customer-investments-302914552.html",
+          by: "airline",
+        },
       },
       {
         fact: "United says Starlink is available on more than half of its daily flights as of November 12, 2026. It expects to have Starlink on nearly 64% of its daily flights by the end of 2026 and to complete installations by the end of 2027.",
@@ -4959,13 +4986,16 @@ export interface TimelineMilestone {
   title: string;
   fact: string;
   source: TimelineSource;
-  /** The label of a stated count (airlines/targets.ts) whose day this fact
-   * gives the airline's own figure for: United's count at the end of 2026,
-   * as United states it. From the fact's date the pace page's head stops
-   * stating our stored count for that day, since the airline's figure is the
-   * one a reader checking the target needs. Only on a fact dated after the
-   * target's day, and only one that states the airline's own count for it. */
-  figureFor?: string;
+  /** Where the fact gives the airline's own count for the day of one of its
+   * stated counts (United's for the end of 2026): that target's label
+   * (airlines/targets.ts) and the count in the fact's own words ("more than
+   * 850 aircraft"). This is the one place it is entered. From the fact's date
+   * every sentence on how the target came out gives it in front of our count
+   * (target-words.ts), the note that we hold no such statement gives it
+   * instead (fact-goal.ts), and the pace page's head stops stating our count
+   * for that day. Only on a fact dated after the target's day, and never for
+   * a count that the airline gives for a later day ("now on 870"). */
+  figureFor?: { target: string; words: string };
 }
 
 /** A stated goal, kept apart from milestones so a plan never reads as done. */
@@ -4982,6 +5012,10 @@ export interface TimelineTarget {
    * where it is one we count toward: a passed row then gives our count on
    * its day. Without one, the row says we hold no count for it. */
   counted?: string;
+  /** The part of the fleet the row is about, where it is one the list stored
+   * as a year closed can count: a passed row then gives that count. Read only
+   * for a row due on 31 December, the one day such a list stands for. */
+  part?: { body: BodyClass; noun: string };
 }
 
 export interface RolloutTimeline {
@@ -5175,6 +5209,13 @@ export const ROLLOUT_TIMELINES: Partial<Record<KnownAirlineCode, RolloutTimeline
         by: "2026-12-31",
         fact: "Nearly 60 widebodies.",
         source: UA_TIMELINE_SOURCES.firstWidebodyFlight,
+        part: { body: "widebody", noun: "widebodies" },
+      },
+      {
+        when: "June 1, 2027",
+        by: "2027-06-01",
+        fact: "Starlink on 87% of flights, United Express included.",
+        source: UA_TIMELINE_SOURCES.q3y2026,
       },
       {
         when: "Summer 2027",
@@ -5212,7 +5253,17 @@ export function airlineFigureFor(
 ): TimelineMilestone | null {
   const today = new Date(nowMs).toISOString().slice(0, 10);
   return (
-    rolloutTimeline(code)?.milestones.find((m) => m.figureFor === targetLabel && m.date <= today) ??
-    null
+    rolloutTimeline(code)?.milestones.find(
+      (m) => m.figureFor?.target === targetLabel && m.date <= today
+    ) ?? null
   );
 }
+
+/** That figure as a clause: "United said on Jan 19, 2027 that it had more than
+ * 850 aircraft with Starlink on Dec 31, 2026". */
+export const ownFigureSaid = (
+  airline: string,
+  figure: { words: string; statedOn: string },
+  day: string
+) =>
+  `${airline} said on ${formatFactDate(figure.statedOn)} that it had ${figure.words} with Starlink on ${formatFactDate(day)}`;
