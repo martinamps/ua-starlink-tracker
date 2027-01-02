@@ -17,6 +17,12 @@ export const ASSET_ARCHIVE_DIR =
   process.env.ASSET_ARCHIVE_DIR ??
   (process.env.NODE_ENV === "production" ? "/srv/ua-starlink-tracker/asset-archive" : "");
 
+// The daily private copies (src/scripts/copy-database.ts). Beside the database
+// in production, so they outlive the container; off elsewhere unless set.
+export const DB_COPY_DIR =
+  process.env.DB_COPY_DIR ??
+  (process.env.NODE_ENV === "production" ? "/srv/ua-starlink-tracker/copies" : "");
+
 // Shared User-Agent for outbound HTTP and Playwright contexts. Bare
 // "Mozilla/5.0" trips bot heuristics on several upstreams; one realistic
 // Chrome string keeps the call sites from drifting.
