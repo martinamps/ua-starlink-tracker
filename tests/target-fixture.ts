@@ -8,15 +8,41 @@
  * stored on 31 Dec is 802 while a read-back from a later list gives 804: a
  * test that states 804 as where the count "stood" is reading the wrong one.
  */
+import { afterAll, beforeAll } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
+import { ROLLOUT_TIMELINES } from "../src/airlines/rollout-facts";
 import { rolloutTargets } from "../src/airlines/targets";
 import InstallRatePage, { type AirlineInstallRate } from "../src/components/install-rate-page";
 import { DAY_CLOSE_WINDOW_SEC, type DayCount } from "../src/utils/day-counts";
 import { type DailyInstalls, computeInstallRate } from "../src/utils/install-rate";
 
 const DAY = 86_400_000;
+
+/**
+ * For a file that tests our own wording of a passed target: United's figure
+ * for the day, entered in targets.ts and on the timeline, is taken out while
+ * the file's tests run. The day United gives it, entering it would otherwise
+ * fail every such test though no wording is wrong. What the pages say with it
+ * is own-result.test.ts's.
+ */
+export function beforeUnitedAnswers(): void {
+  const milestones = ROLLOUT_TIMELINES.UA?.milestones ?? [];
+  const targets = rolloutTargets("UA");
+  const entered = milestones.slice();
+  const results = targets.map((t) => t.ownResult);
+  beforeAll(() => {
+    milestones.splice(0, milestones.length, ...entered.filter((m) => !m.figureFor));
+    for (const t of targets) t.ownResult = undefined;
+  });
+  afterAll(() => {
+    milestones.splice(0, milestones.length, ...entered);
+    targets.forEach((t, i) => {
+      t.ownResult = results[i];
+    });
+  });
+}
 
 /** A drawn fragment as its words. */
 export const plain = (html: string) =>

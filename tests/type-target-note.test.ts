@@ -17,7 +17,9 @@ import { closingCount } from "../src/utils/day-counts";
 import { deadlinePassed } from "../src/utils/deadline";
 import { computeInstallRate } from "../src/utils/install-rate";
 import { bodyOf, openSnapshot } from "./helpers";
-import { CLOCKS, listings, plain, unitedAt } from "./target-fixture";
+import { CLOCKS, beforeUnitedAnswers, listings, plain, unitedAt } from "./target-fixture";
+
+beforeUnitedAnswers();
 
 const UA = SITES.united.canonicalHost;
 const notes = (clock: number, after = 2, opts: { stored?: boolean } = {}) =>
@@ -123,11 +125,12 @@ describe("where the sentence goes", () => {
       expect(readBack, slug).toBeGreaterThanOrEqual(2 * (over.length - stored));
       const answer = plain(html.slice(html.indexOf(fleetWide)));
       // United's words, their source, then ours: what is held from United on
-      // each date that is over (its goals' notes), and our count for the day.
+      // each date that is over (its goals' notes: none, or what it has said
+      // since), and our count for the day.
       expect(answer, slug).toMatch(
         closingCount(dayCounts, "2026-12-31") === null
-          ? /by the end of 2027\. Source: [^.]+\. (?:We hold no statement from United [^.]+\. )+The end of 2026 has passed: we stored no count for Dec 31, 2026; read back from today's list by listing date, it comes to [\d,]+ for the whole fleet, /
-          : /by the end of 2027\. Source: [^.]+\. (?:We hold no statement from United [^.]+\. )+The end of 2026 has passed: our count for the whole fleet stood at [\d,]+ on Dec 31, 2026, /
+          ? /by the end of 2027\. Source: [^.]+\. (?:(?:We hold no statement from United|United says) [^.]+\. )+The end of 2026 has passed: we stored no count for Dec 31, 2026; read back from today's list by listing date, it comes to [\d,]+ for the whole fleet, /
+          : /by the end of 2027\. Source: [^.]+\. (?:(?:We hold no statement from United|United says) [^.]+\. )+The end of 2026 has passed: our count for the whole fleet stood at [\d,]+ on Dec 31, 2026, /
       );
     }
     db.close();

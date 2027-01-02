@@ -48,13 +48,18 @@ const SourceLine = ({ source, date }: { source: TimelineSource; date?: string })
 );
 
 /** What a passed row says of itself: our count for its day where the row is
- * a target we count toward (the stored one, or a read-back said as one), and
- * plainly that we hold none where it is not. */
+ * a target we count toward (the stored one, or a read-back said as one) or
+ * names a part of the fleet the year's stored list counts (`listed`), and
+ * plainly that we hold none where it is neither. */
 export function passedTargetLine(
   t: TimelineTarget,
   stats: InstallRateStats,
-  shortName: string
+  shortName: string,
+  listed: number | null = null
 ): string {
+  if (t.part && listed !== null) {
+    return `Our count of ${t.part.noun} with Starlink stood at ${fmt(listed)} on ${formatFactDate(t.by)}.`;
+  }
   const p = stats.projections.find(
     (x) => x.target.label === t.counted && x.target.deadline === t.by
   );
@@ -72,6 +77,9 @@ interface TimelinePageProps {
   accountMonths?: MonthSummary[];
   /** Years with a page of their own (/timeline/{YYYY}), oldest first. */
   accountYears?: number[];
+  /** Our count on a passed row's day of the part of the fleet it names, from
+   * the list stored as that year closed; null where none is stored. */
+  partCount?: (t: TimelineTarget) => number | null;
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -83,6 +91,7 @@ export default function TimelinePage({
   accent,
   accountMonths,
   accountYears = [],
+  partCount,
   pageLinks,
   currentPath,
 }: TimelinePageProps) {
@@ -240,7 +249,7 @@ export default function TimelinePage({
                 <div>
                   <p className="text-sm text-primary">{t.fact}</p>
                   <p className="mt-0.5 text-sm text-secondary">
-                    {passedTargetLine(t, stats, cfg.shortName)}
+                    {passedTargetLine(t, stats, cfg.shortName, partCount?.(t) ?? null)}
                   </p>
                   <SourceLine source={t.source} />
                 </div>

@@ -134,11 +134,14 @@ export function targetStatus(
     // Met, and no count of ours for the day itself: not said as met by it.
     return over ? `${due} · reached (we hold no count for that day)` : `${due} · reached`;
   }
-  const togo = `${fmt(p.remaining)} to go${over ? " now" : ""}`;
+  // Beside the airline's own figure, what is left is said as our count's.
+  const own = over && p.target.ownResult;
+  const togo = `${fmt(p.remaining)} to go${over ? " now" : ""}${own ? " by our count" : ""}`;
   const parts = stood ? [due, stood, togo] : [due, togo];
   const condition = paceCondition(stats);
   if (p.projectedMonths && condition) {
-    parts.push(`reached ${projectedWords(p.projectedMonths)} ${condition}`);
+    const reached = own ? "our count reaches it" : "reached";
+    parts.push(`${reached} ${projectedWords(p.projectedMonths)} ${condition}`);
   } else if (p.beyondHorizon && condition) {
     parts.push(`more than four years out at ${measuredPaceText(stats)}`);
   }
@@ -158,6 +161,7 @@ function TargetRow({
   exclusionNote: string | null;
 }) {
   const verdict = verdictPill(p);
+  const own = p.over ? p.target.ownResult : undefined;
   return (
     <li className="border-b border-subtle py-3 last:border-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -168,6 +172,12 @@ function TargetRow({
         <Pill tone={verdict.tone}>{verdict.label}</Pill>
       </div>
       <p className="mt-1 text-sm text-secondary">{targetStatus(p, stats, shortName)}</p>
+      {own && (
+        <p className="mt-1 text-sm text-secondary">
+          We count a plane only once we know its tail number, which can be days after its Starlink
+          was fitted, so our count can run behind {shortName}'s.
+        </p>
+      )}
       {/* A target stated over two carriers is measured over those two, both
           halves of the ratio, so the page names the roster. Where one of the
           two is known only by aircraft type, the sum is no count of aircraft
@@ -203,6 +213,20 @@ function TargetRow({
         >
           {p.target.source.title}
         </a>
+        {own && (
+          <>
+            {" "}
+            · {shortName}'s figure for the day: {formatFactDate(own.statedOn)} ·{" "}
+            <a
+              href={own.source.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline decoration-dotted underline-offset-2 hover:text-accent"
+            >
+              {own.source.title}
+            </a>
+          </>
+        )}
       </p>
     </li>
   );

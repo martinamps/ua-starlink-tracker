@@ -9,7 +9,6 @@ import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { ROLLOUT_TIMELINES, type TimelineMilestone } from "../src/airlines/rollout-facts";
-import { rolloutTargets } from "../src/airlines/targets";
 import { paceShareAnswer, parseSharePicturePath } from "../src/api/share-picture";
 import { type AirlineInstallRate, deadlineHead } from "../src/components/install-rate-page";
 import { headStatesUntilMs } from "../src/components/target-words";
@@ -17,7 +16,9 @@ import { recordDayCounts } from "../src/database/day-counts";
 import { createApp } from "../src/server/app";
 import { SHARE_CARD_HEIGHT, SHARE_CARD_WIDTH } from "../src/share/card";
 import { addFleet, bodyOf, makeFreshDb, req } from "./helpers";
-import { at, unitedAt } from "./target-fixture";
+import { at, beforeUnitedAnswers, unitedAt } from "./target-fixture";
+
+beforeUnitedAnswers();
 
 const DAY = 86_400_000;
 const UA = SITES.united.canonicalHost;
@@ -135,18 +136,6 @@ describe("the head's words, from the page's own reading", () => {
     });
     // Taken out again: the head is back for the rest of the suite.
     expect(deadlineHead(united(at("2027-01-20T12:00:00Z")))).not.toBeNull();
-  });
-
-  test("a fact that gives an airline's own figure names one of its stated counts, after its day", () => {
-    for (const [code, timeline] of Object.entries(ROLLOUT_TIMELINES)) {
-      for (const m of timeline?.milestones ?? []) {
-        if (m.figureFor === undefined) continue;
-        const target = rolloutTargets(code).find((t) => t.label === m.figureFor);
-        expect(target?.countWords, `${code} ${m.date}`).toBeDefined();
-        expect(m.date, `${code} ${m.date}`).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-        expect(m.date > (target?.deadline ?? "9999"), `${code} ${m.date}`).toBe(true);
-      }
-    }
   });
 
   test("no count stored for the day: the head keeps its everyday strings, no read-back is guessed", () => {

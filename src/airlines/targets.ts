@@ -60,6 +60,14 @@ export interface RolloutTargetDef {
    * airline did ("by 2027" is not "by the end of 2027"). */
   statedWords?: string;
   source: { title: string; url: string };
+  /** The airline's own count for the deadline's day, given once that day was
+   * over ("more than 850 aircraft"). Every sentence on how the target came out
+   * then gives it in front of our count (target-words.ts): ours alone would
+   * leave "65 short" standing after the airline had said how it came out.
+   * Enter it together with the timeline fact that has `figureFor`
+   * (rollout-facts.ts); a test holds the two together. Never a count for a
+   * later day: one given on results day for that day is a fact of its own. */
+  ownResult?: { words: string; statedOn: string; source: { title: string; url: string } };
 }
 
 // United's own newsroom (united.com/…/announcements/cision-*) blocks automated
