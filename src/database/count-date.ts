@@ -14,7 +14,9 @@
  * A read that finds nothing new for longer than United's list has ordinarily
  * gone without a plane (LIST_QUIET_DAYS) is no news of the count either: from
  * then on it is dated by the last day the list or the count grew
- * (getListQuietSince), and so is every sentence quoting it.
+ * (getListQuietSince), and so is every sentence quoting it. The same goes, and
+ * after one day, where nothing that could bring us a plane has been read: no
+ * week after that read may pass for an empty one.
  */
 
 import type { Database } from "bun:sqlite";
@@ -27,6 +29,7 @@ import { equippedSql } from "./sql/equipped";
 
 const DAY_START = "T00:00:00.000Z";
 const dayOf = (iso: string) => iso.slice(0, 10);
+const today = () => dayOf(new Date().toISOString());
 
 /** Airlines whose list gains planes every few days, so that a gap in it means
  * something. The others' lists stand still for months in the ordinary way. */
@@ -36,20 +39,35 @@ export const GROWS_BY_THE_DAY: ReadonlySet<string> = new Set(["UA"]);
  * to December 2026, but for one gap of eight days that ended on 4 Nov. */
 export const LIST_QUIET_DAYS = 7;
 
+/** A day without one good read of any source that decides the count is no slow
+ * hour: a plane fitted since then would be missing here. */
+const UNREAD_MS = 86_400_000;
+
 /**
  * The last day (YYYY-MM-DD) on which the list or the count grew, once that is
- * more than LIST_QUIET_DAYS ago; null while planes keep joining. Pages then say
- * so wherever empty weeks would read as a rollout that stopped.
+ * more than LIST_QUIET_DAYS ago. Sooner, where no source that decides the count
+ * has been read for a day: then the day of the last read, or of a plane our
+ * flight data added after it. Null while planes keep joining. Pages say so
+ * wherever empty weeks would read as a rollout that stopped.
  */
 export function getListQuietSince(db: Database, airline: string): string | null {
   if (!GROWS_BY_THE_DAY.has(airline)) return null;
   return requestMemo(db, `listQuietSince:${airline}`, () => {
-    const today = dayOf(new Date().toISOString());
-    const grew = lastGrowthDay(db, airline, today);
+    const grew = lastGrowthDay(db, airline, today());
     if (!grew) return null;
-    return Date.parse(today) - Date.parse(grew) > LIST_QUIET_DAYS * 86_400_000 ? grew : null;
+    if (isLongQuiet(grew)) return grew;
+    const read = newestCountRead(db, airline);
+    if (read === null || Date.now() - read <= UNREAD_MS) return null;
+    const readDay = getCountReadAt(db, airline)?.slice(0, 10) ?? grew;
+    const seen = readDay > grew ? readDay : grew;
+    return seen < today() ? seen : null;
   });
 }
+
+/** Whether a list that last grew on `since` has stood still for longer than is
+ * ordinary, whoever could read it. */
+export const isLongQuiet = (since: string) =>
+  Date.parse(today()) - Date.parse(since) > LIST_QUIET_DAYS * 86_400_000;
 
 /**
  * The newest listing day of any plane, one held out of the count included: the
@@ -84,7 +102,7 @@ function lastGrowthDay(db: Database, airline: string, today: string): string | n
 export function getCountedAt(db: Database, airline: string): string | null {
   const read = getCountReadAt(db, airline);
   const quiet = read && getListQuietSince(db, airline);
-  return quiet ? `${quiet}${DAY_START}` : read;
+  return quiet && isLongQuiet(quiet) ? `${quiet}${DAY_START}` : read;
 }
 
 /** The same date before a quiet list holds it back: the day of what we read,
@@ -115,6 +133,6 @@ function newestCountedDay(db: Database, airline: string, after: string): string 
          AND substr(sp.DateFound, 1, 10) = date(substr(sp.DateFound, 1, 10))
          AND ${equippedSql("sp")}`
     )
-    .get(airline, after, dayOf(new Date().toISOString())) as { day: string | null };
+    .get(airline, after, today()) as { day: string | null };
   return row.day;
 }

@@ -86,7 +86,7 @@ function RouteOutlookSection({ outlook }: { outlook: RouteOutlookView }) {
             <span className="text-primary">{t.short}</span>
           )}
           {`, ${pct(t.share, 1)} of these departures: `}
-          {countSentence(t.outlook, "")} {followSentence(t.outlook, t.airline, t.now)}
+          {countSentence(t.outlook, "")} {followSentence(t)}
         </p>
       ))}
     </Section>

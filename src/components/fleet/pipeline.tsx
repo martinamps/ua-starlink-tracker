@@ -60,7 +60,8 @@ export function pipelinePhrase(state: FleetProgressTailRow["state"], loc: string
  * and day; with none, the phrase carries none. A note the sheet itself doubts
  * says so and claims no fit. An induction note claims no fit either: the jet
  * is due in ("due in a hangar at TPA (Tampa, FL) about Dec 4"), and past that
- * day we know only that the visit was due, not that it began.
+ * day we know only that the visit was due, not that it began. A fit we last
+ * read of before yesterday says when: the jet may have left since.
  */
 export function fittingPhrase(n: SheetModNote, today = utcToday()): string {
   const where = `at ${stationPhrase(n.station)}`;
@@ -69,9 +70,12 @@ export function fittingPhrase(n: SheetModNote, today = utcToday()): string {
       ? `listed for a hangar visit ${where} from about ${monthDay(n.started)}`
       : `due in a hangar ${where} about ${monthDay(n.started)}`;
   }
+  const readOn = utcToday(n.read_at * 1000);
+  const asOf =
+    Date.parse(today) - Date.parse(readOn) > 86_400_000 ? ` as of ${monthDay(readOn)}` : "";
   const lead = n.unsure
-    ? `in a hangar ${where}, possibly for Starlink`
-    : `being fitted with Starlink ${where}`;
+    ? `in a hangar ${where}${asOf}, possibly for Starlink`
+    : `being fitted with Starlink ${where}${asOf}`;
   if (!n.due_back) return lead;
   return `${lead}, ${n.due_back < today ? "was due" : "due"} back about ${monthDay(n.due_back)}`;
 }
