@@ -109,6 +109,7 @@ import {
   type predictFlight,
   predictLeg,
   predictLegOrFlight,
+  pricedOffRoute,
   soleLeg,
 } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
@@ -1858,6 +1859,15 @@ async function usualVerdict(
       ? unseenRoute(cfg, reader, normalized, leg, date, now)
       : null;
   if (gone) resolution.unseenRoute = gone;
+  else if (
+    !legPred &&
+    verdict.kind === "prediction" &&
+    !deps.predict &&
+    verdict.pred.n_observations > 0 &&
+    pricedOffRoute(reader, normalized, leg.origin, leg.destination, now)
+  ) {
+    resolution.offRoute = true;
+  }
   // Otherwise the history model is per flight number, so on a through flight
   // whose legs change aircraft it says nothing firm about one leg we couldn't find.
   if (
@@ -3477,6 +3487,9 @@ export interface LegResolution {
   /** Set beside a prediction for a route the number hasn't been seen on for a
    * while: its odds are for the number's other routes, and none of this one's. */
   unseenRoute?: UnseenRoute;
+  /** Set beside a prediction for any other route the number has no odds of its
+   * own on (pricedOffRoute). */
+  offRoute?: boolean;
   /** The (origin, destination) the answer is about. */
   answered: { origin: string | null; destination: string | null } | null;
   /** What the unscoped engine would have said — telemetry only, never serialized. */
@@ -3866,6 +3879,16 @@ export function legOffRoute(verdict: AnsweredVerdict & { leg?: LegResolution }):
 
 const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+const offRouteOdds = (fn: string) =>
+  `these odds go by all ${fn} flights, so they're unsure for this route.`;
+
+/** Under odds for a route that the number has none of its own on (pricedOffRoute). */
+export const offRouteNote = (
+  fn: string,
+  { origin, destination }: { origin: string | null; destination: string | null }
+): string =>
+  `We don't know yet which planes usually fly ${fn} from ${origin} to ${destination}. ${capitalized(offRouteOdds(fn))}`;
+
 /**
  * The one sentence a leg adds to an answer's copy, or "". A prediction stays
  * at flight-number level, so a leg we hold no row for says so rather than
@@ -3883,12 +3906,15 @@ function askedLegNote(verdict: AnsweredVerdict & { leg?: LegResolution }): strin
   if (l.match === "unscoped") return unscopedLegNote(verdict.normalized, l.reason);
   if (verdict.kind === "prediction" || verdict.kind === "no_model") {
     const fn = verdict.normalized;
+    const unsure = verdict.kind === "prediction" && l.offRoute;
     // A figure one leg's own departures priced is that leg's, not the number's.
     const overall = l.pricedLeg
       ? `this estimate is for its ${pairLabel(l.pricedLeg.origin, l.pricedLeg.destination)} leg.`
       : l.multiRoute
         ? `this estimate is for flight ${fn} overall, a through flight whose legs can fly different aircraft, so it's low confidence for any one leg.`
-        : `this estimate is for flight ${fn} overall.`;
+        : unsure
+          ? offRouteOdds(fn)
+          : `this estimate is for flight ${fn} overall.`;
     if (legOffRoute(verdict)) {
       return `We have no ${requestedLeg(l)} for ${fn} on this date; we see it flying ${routeChain(flownLegs(l))}. ${capitalized(overall)}`;
     }
@@ -3896,6 +3922,7 @@ function askedLegNote(verdict: AnsweredVerdict & { leg?: LegResolution }): strin
       return `Your ${requestedLeg(l)} isn't in our assignment data yet; ${overall}`;
     }
     if (l.multiRoute) return capitalized(overall);
+    if (unsure) return offRouteNote(fn, l);
   }
   return otherLegNote(verdict.normalized, l);
 }

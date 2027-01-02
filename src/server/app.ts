@@ -221,6 +221,7 @@ import {
   notConfirmedField,
   notListedText,
   oddsBeforeAircraft,
+  offRouteNote,
   ownPageOdds,
   parseLegQuery,
   partField,
@@ -565,6 +566,7 @@ import {
   planRoute,
   predictLeg,
   predictLegOrFlight,
+  pricedOffRoute,
   pricedSinceMove,
   renumberedSince,
   restsOnFew,
@@ -6969,6 +6971,10 @@ async function datedShown(
       daysOut: verdict.window.daysOut,
       ...(unfinished.length > 0 ? { unfinishedTypes: unfinished } : {}),
       ...(legParse.leg ? { leg: legParse.leg } : {}),
+      // A note on a move of many numbers, further down, takes its place.
+      ...(verdict.kind === "prediction" && verdict.leg?.offRoute
+        ? { movedNote: offRouteNote(verdict.normalized, verdict.leg) }
+        : {}),
       body,
       ...(dayLegs.length > 0 ? { dayLegs } : {}),
       ...((verdict.kind === "fr24" || verdict.kind === "fr24_no") && verdict.storedAsOf
@@ -7861,7 +7867,15 @@ const checkFlightPage: Handler = async (ctx) => {
     const pricedOn = oddsLeg(reader, cfg, fn, legParse.leg);
     // Asked for no leg, its odds rest on one it has left only where we hold no other.
     const oddsOn = pricedOn ?? (legParse.leg ? null : askedLegs(reader, fn, null, null)[0]);
-    const leftNote = facts.prediction?.fewNote ?? leftLegNote(cfg, reader, fn, oddsOn, null);
+    const { origin = null, destination = null } = legParse.leg ?? {};
+    const unsure =
+      !!facts.prediction?.n_observations &&
+      !facts.unseenRoute &&
+      pricedOffRoute(reader, fn, origin, destination);
+    const leftNote =
+      facts.prediction?.fewNote ??
+      leftLegNote(cfg, reader, fn, oddsOn, null) ??
+      (unsure ? offRouteNote(fn, { origin, destination }) : null);
     const priced = {
       ...facts,
       ...withOddsLeg(pricedOn),

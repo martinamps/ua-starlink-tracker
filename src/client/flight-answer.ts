@@ -368,7 +368,8 @@ export interface AnswerContext {
    * than one now flying the route (src/api/odds-note.ts); absent elsewhere. */
   oddsNote?: OddsNote;
   /** Said under a forecast's basis for a number the airline has just moved, or
-   * may have, to another route (src/outlook/renumbering.ts); absent elsewhere. */
+   * may have, to another route (src/outlook/renumbering.ts), or for one whose
+   * odds go by its other routes alone (offRouteNote); absent elsewhere. */
   movedNote?: string;
   /** The legs' own odds of a number asked with no airport, in place of a
    * forecast's one figure where they are far apart (legsApart); absent elsewhere. */
