@@ -1725,15 +1725,25 @@ function notTrackedResponse(
   status: 200 | 404,
   error: string,
   pinnedCfg: AirlineConfig | null,
-  flightNumber: string
+  flightNumber: string,
+  /** The query /api/check-flight was asked with. On the hub it refuses the
+   * airlines only /api/check-any-flight answers; those refusals carry the same
+   * question put to that endpoint, whole, since it refuses one without a date. */
+  checkFlightQuery?: string
 ): Response {
   const info = pinnedCfg ? null : untrackedAirlineInfo(flightNumber);
   const note = pinnedCfg ? retiredCodeNote(flightNumber) : null;
+  const lookupOnly =
+    checkFlightQuery !== undefined &&
+    !pinnedCfg &&
+    (decideCarrier(null, flightNumber, { pool: "lookup" }).outcome === "resolved" ||
+      qatarOperatedVaNumber(flightNumber) !== null);
   return json(
     {
       error,
       ...(info ? { airline_info: info } : {}),
       ...(note ? { flight_number_note: note } : {}),
+      ...(lookupOnly ? { check_any_flight: `/api/check-any-flight${checkFlightQuery}` } : {}),
     },
     { status }
   );
@@ -1787,7 +1797,8 @@ function resolveCarrier(
       notTrackedStatus,
       notTrackedMessage(decision.pinnedCfg, decision.tracked, flightNumber),
       decision.pinnedCfg,
-      flightNumber
+      flightNumber,
+      route === "check_flight" ? ctx.url.search : undefined
     );
   }
   return { cfg: decision.cfg, reader: carrierReader(decision, reader, getReader) };

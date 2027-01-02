@@ -57,4 +57,15 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -- "${GLOBS[@]}"
           git commit -m "chore: refresh OG images [skip ci]"
-          git push
+          # main can move while the images are being generated (28 Dec 2026).
+          for attempt in 1 2 3; do
+            if git push; then
+              exit 0
+            fi
+            [ "$attempt" -lt 3 ] || exit 1
+            git fetch origin main
+            if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+              exit 1
+            fi
+            git rebase FETCH_HEAD
+          done
