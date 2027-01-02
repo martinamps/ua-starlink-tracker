@@ -56,7 +56,7 @@ import {
   createIndexNow,
   ensureIndexNowKey,
 } from "../src/scripts/indexnow";
-import { addFleet, addPlane, makeFreshDb } from "./helpers";
+import { addFleet, addPlane, makeFreshDb, rememberReads } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
@@ -360,7 +360,8 @@ export async function replay(
   opts: ReplayOptions = {}
 ): Promise<ReplayResult> {
   const newPages = opts.fixedPages ? (opts.newPages ?? []) : [];
-  const db = makeFreshDb();
+  // Some 1,900 passes, and the tables change before about fifteen of them.
+  const db = rememberReads(makeFreshDb());
   let clock = REPLAY_START;
   const sends: ReplayResult["sends"] = [];
   /** Tails whose count was taken back: their own page reads noindex. */

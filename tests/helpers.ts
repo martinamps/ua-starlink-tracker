@@ -12,6 +12,7 @@ import { handleMcpRequest } from "../src/api/mcp-server";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { migrate, openDatabase, setupTables } from "../src/database/database";
 import type { Scope, ScopedReader } from "../src/database/reader";
+import { instrumentDatabase } from "../src/observability/db-timing";
 import type { predictFlight } from "../src/scripts/starlink-predictor";
 import { sleep } from "../src/utils/sleep";
 
@@ -78,7 +79,21 @@ function loadSnapshotDdl(): string[] {
   return rows.map((r) => r.sql);
 }
 
-export function makeSyntheticDb(): Database {
+/** The database `build` makes, built once in a test run: each call hands out a
+ * copy of its bytes, in a fiftieth of the time the schema takes to run. */
+function copiesOf(build: () => Database): () => Database {
+  let bytes: Uint8Array | undefined;
+  return () => {
+    if (!bytes) {
+      const built = build();
+      bytes = built.serialize();
+      built.close();
+    }
+    return Database.deserialize(bytes);
+  };
+}
+
+export const makeSyntheticDb = copiesOf(() => {
   snapshotDdl ??= loadSnapshotDdl();
   const db = new Database(":memory:");
   for (const sql of snapshotDdl) db.exec(sql);
@@ -86,18 +101,78 @@ export function makeSyntheticDb(): Database {
   // so a stale .test-snapshot.sqlite doesn't fail write-path tests.
   setupTables(db);
   return db;
-}
+});
+
+const freshCopy = copiesOf(() => {
+  const db = openDatabase(":memory:");
+  migrate(db);
+  return db;
+});
 
 /** An empty database built by the real migration alone: no snapshot, no
  * test:setup, so a test that seeds everything itself stays hermetic. Opened
  * as the server opens its own: on a bare handle Bun 1.3 keeps only the first
  * 20 statements prepared, migrate() uses those up, and every query after it is
- * prepared again on each call. */
+ * prepared again on each call. The migration's own marks in `meta` carry the
+ * time of the first build; only that they are there is ever read. */
 export function makeFreshDb(): Database {
-  const db = openDatabase(":memory:");
-  migrate(db);
+  const db = freshCopy();
+  instrumentDatabase(db);
   return db;
 }
+
+/**
+ * Makes `db` answer a read it has just answered from memory, for a test that
+ * runs a job through days of ticks on a clock of its own: nearly every tick
+ * finds the database as the last one left it and reads the same tables again.
+ *
+ * A read is given again only when nothing it can see has moved: the same SQL
+ * and arguments, no row written since on this handle (SQLite's own count), and
+ * the same second on SQLite's clock for a `'now'` in it. What is read after a
+ * write in an open transaction is not kept, since the count would not show its
+ * rollback. Anything else goes to SQLite. Rows are handed out as copies, as
+ * SQLite hands them out. Only for a database that one handle holds, and not
+ * across a schema change, which the count leaves out.
+ */
+export function rememberReads(db: Database): Database {
+  const state = db.query("SELECT total_changes() AS written, unixepoch() AS second");
+  const look = () => state.get() as { written: number; second: number };
+  const query = db.query.bind(db) as (sql: string) => object;
+  const wrapped = new WeakSet<object>();
+  const copy = (rows: unknown) => (rows as object[]).map((row) => ({ ...row }));
+  /** The count when last seen with no transaction open. */
+  let settled = look().written;
+  (db as { query: unknown }).query = (sql: string) => {
+    if (!db.inTransaction) settled = look().written;
+    const stmt = query(sql) as { all(...args: unknown[]): unknown };
+    if (wrapped.has(stmt) || !repeatable(sql)) return stmt;
+    wrapped.add(stmt);
+    const read = stmt.all.bind(stmt);
+    /** Answers by argument, all from one moment: cleared once it has passed. */
+    const kept = new Map<string, unknown>();
+    let moment = "";
+    stmt.all = (...args) => {
+      const { written, second } = look();
+      if (!db.inTransaction) settled = written;
+      if (moment !== `${written} ${second}`) {
+        kept.clear();
+        moment = `${written} ${second}`;
+      }
+      const asked = JSON.stringify(args);
+      if (kept.has(asked)) return copy(kept.get(asked));
+      const rows = read(...args);
+      if (written === settled) kept.set(asked, copy(rows));
+      return rows;
+    };
+    return stmt;
+  };
+  return db;
+}
+
+/** A plain read whose answer hangs on the rows, its arguments and the second. */
+const repeatable = (sql: string) =>
+  /^\s*(SELECT|WITH)\b/i.test(sql) &&
+  !/\b(INSERT|UPDATE|DELETE|RANDOM|CHANGES|JULIANDAY|SUBSEC\w*)\b|%[fJ]/i.test(sql);
 
 /**
  * A migrated database in a file, for a test that closes and reopens it.

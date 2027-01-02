@@ -88,6 +88,29 @@ async function until(done: () => boolean): Promise<void> {
   while (!done()) await sleep(25);
 }
 
+/** How long Playwright waits for a browser to act on a close before it kills it. */
+const PLAYWRIGHT_WAIT_MS = 30_000;
+
+/**
+ * Runs `during`, and returns what each timer of Playwright's wait set
+ * meanwhile would do when it rang. The timers run on as they were set.
+ */
+async function closeWaitsSet(during: () => Promise<void>): Promise<Array<() => void>> {
+  const rings: Array<() => void> = [];
+  const real = globalThis.setTimeout;
+  const watched = (ring: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    if (ms === PLAYWRIGHT_WAIT_MS) rings.push(() => ring(...args));
+    return real(ring, ms, ...args);
+  };
+  globalThis.setTimeout = Object.assign(watched, real) as typeof setTimeout;
+  try {
+    await during();
+  } finally {
+    globalThis.setTimeout = real;
+  }
+  return rings;
+}
+
 type DisconnectListener = ReturnType<Browser["listeners"]>[number];
 
 interface Launched {
@@ -335,14 +358,17 @@ browserDescribe(import.meta.path, WHY_NOT, "closing the plane lookup's browser",
     process.kill(-pid, "SIGSTOP");
 
     const started = performance.now();
-    await closeFR24Transport();
+    const rings = await closeWaitsSet(closeFR24Transport);
     // Ours is 3 s; 8 leaves a slow machine room and still fails a wait raised
     // to 10 s, or Playwright's own 30 s.
     expect(performance.now() - started).toBeLessThan(8_000);
     expect(aliveInGroup(pid).length).toBeGreaterThan(0);
 
     // Nobody waits on the stopped browser now. The close we left goes on
-    // inside Playwright, which kills the group when its 30 s are up.
+    // inside Playwright, which kills the group when its 30 s are up: now,
+    // rather than wait them out.
+    expect(rings.length).toBe(1);
+    rings[0]();
     expect(await goneWithin(pid, 60_000)).toBe(true);
   }, 120_000);
 });

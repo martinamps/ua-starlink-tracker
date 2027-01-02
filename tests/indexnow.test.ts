@@ -53,7 +53,15 @@ import {
   yieldingRoom,
 } from "../src/scripts/indexnow";
 import { createApp } from "../src/server/app";
-import { addFleet, addPlane, makeFreshDb, openFileDb, openSnapshot, req } from "./helpers";
+import {
+  addFleet,
+  addPlane,
+  makeFreshDb,
+  openFileDb,
+  openSnapshot,
+  rememberReads,
+  req,
+} from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
@@ -3485,6 +3493,7 @@ describe("a first-read count that is taken back", () => {
 
     test("no site passes its cap in a storm: tails, take-backs, flickers, pings, edits, refusals and two senders at once", async () => {
       const HOUR = 3600_000;
+      rememberReads(db);
       for (const seed of [1, 2, 3, 4, 5, 6]) {
         let a = (seed * 2654435761) >>> 0;
         const rand = () => {
