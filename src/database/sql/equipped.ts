@@ -114,8 +114,19 @@ export function isEquipped(e: TailEvidence): boolean {
  * since the site can be slower than our five days: Wichita's 737-800s were
  * closed on their second in a row, N12221 and then N12238. A miss is a jet
  * whose five days ran out while united.com answered us and named the old
- * provider. One the site gave us no answer on is not. A closed line keeps its
- * row, so the counts it made and took back keep their account.
+ * provider. One the site gave us no answer on is not.
+ *
+ * While united.com is silent no miss can be seen. Until it answers, two other
+ * signs take a miss's place: the community sheet drops a jet and does not list
+ * it again, or the progress workbook still has it in the shop or waiting to be
+ * verified when its five days are over. Two jets in a row, as they left the
+ * line, close it, whichever of the three each one shows. The five days are the
+ * count's own (shopExitEndSql): they run while the sheet can be read, and
+ * stand still while neither it nor united.com can. A list we could not read by
+ * then says nothing against a jet.
+ *
+ * A closed line keeps its row, so the counts it made and took back keep their
+ * account.
  */
 export const SHOP_EXIT_LINES: ReadonlyArray<{
   station: string;
@@ -189,10 +200,11 @@ export const SHOP_EXIT_LISTING_SECS = 72 * 3600;
  * How long a shop-exit count stands, from the ferry's departure: the clock
  * starts when the jet leaves, not when our flight data first lists the
  * ferry, which was up to 1.6 days earlier. The slowest fits we can time read
- * Starlink on united.com 80 and 87 hours after our lookups first showed the
- * ferry (N17413, N17596). Past the five days the count ends: a tail whose
- * reads still name its old provider is taken back, and one that has read
- * Starlink stands on that read.
+ * Starlink on united.com 80, 87 and 102 hours after our lookups first showed
+ * the ferry (N17413, N17596, N17306). N17306's was put off and left 1.6 days
+ * after that, about 2.6 days before the read. Past the five days the count
+ * ends: a tail whose reads still name its old provider is taken back, and one
+ * that has read Starlink stands on that read.
  *
  * The five days are time in which the sheet or united.com could have confirmed
  * the jet. While neither can be read the clock stands (shopExitEndSql): their

@@ -621,7 +621,10 @@ export function shopExitRecordsPhrase(): string {
   ).join("; ");
 }
 
-/** How many planes of those records our checks had not read Starlink on. */
-export function shopExitRecordRest(): number {
-  return OPEN_SHOP_EXIT_LINES.reduce((n, l) => n + l.record.of - l.record.starlink, 0);
+/** Those records added up: how many planes, and on how many our checks read Starlink. */
+export function shopExitRecordTotal(): { starlink: number; of: number } {
+  return OPEN_SHOP_EXIT_LINES.reduce(
+    (t, { record }) => ({ starlink: t.starlink + record.starlink, of: t.of + record.of }),
+    { starlink: 0, of: 0 }
+  );
 }

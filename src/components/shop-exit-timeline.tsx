@@ -2,7 +2,7 @@ import {
   type LikelyShopExit,
   type ShopExitTimeline,
   likelyShopExitDays,
-  shopExitRecordRest,
+  shopExitRecordTotal,
   shopExitRecordsPhrase,
   shopExitTimelineDays,
 } from "../database/shop-exit";
@@ -85,6 +85,7 @@ export function LikelyShopExitLine({
  * ends, so it stays true beside a later plane's correction.
  */
 export function LikelyShopExitNote({ site = "united.com" }: { site?: string }) {
+  const { starlink, of } = shopExitRecordTotal();
   return (
     <p className="text-xs text-muted mt-2 text-pretty">
       Our flight data saw each of these leave a Starlink installation line on a ferry flight, and no
@@ -93,11 +94,12 @@ export function LikelyShopExitNote({ site = "united.com" }: { site?: string }) {
       leaves this list once a list names it, or five days after its ferry, not counting the time
       when neither that sheet nor {site} can be read. If a list names it and then takes it back, it
       stays off unless it leaves a fit line again. The airline's site often shows the old Wi-Fi for
-      a few days after a fit, so a check of ours that reads it then does not take a plane off. Of
-      the listed planes we saw leave these lines from {monthDay(SHOP_EXIT_RECORD.from)} to{" "}
-      {shortDate(SHOP_EXIT_RECORD.to)} while {site} still showed the old Wi-Fi, our checks then read
-      Starlink on: {shopExitRecordsPhrase()}. On the other {shopExitRecordRest()} they had not by
-      the end of that time, when {site} stopped answering our checks. Later planes are not in these
+      a few days after a fit, so a check of ours that reads it then does not take a plane off. How
+      earlier planes turned out: from {monthDay(SHOP_EXIT_RECORD.from)} to{" "}
+      {shortDate(SHOP_EXIT_RECORD.to)}, we saw {of} planes that the community sheet also listed
+      leave these lines while {site} still showed their old Wi-Fi. Our later checks read Starlink on{" "}
+      {starlink} of them ({shopExitRecordsPhrase()}). Then {site} stopped answering our checks,
+      before we had read Starlink on the other {of - starlink}. Later planes are not in these
       figures. Dates are the fit line's local day.
     </p>
   );

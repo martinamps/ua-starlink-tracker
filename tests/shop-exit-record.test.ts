@@ -16,7 +16,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
 import { LikelyShopExitNote } from "../src/components/shop-exit-timeline";
-import { shopExitRecordRest, shopExitRecordsPhrase } from "../src/database/shop-exit";
+import { shopExitRecordTotal, shopExitRecordsPhrase } from "../src/database/shop-exit";
 import {
   OPEN_SHOP_EXIT_LINES,
   SHOP_EXIT_LINES,
@@ -110,9 +110,12 @@ describe("the words", () => {
 
   test("the likely list's note gives its days, its misses and why it ends", () => {
     const open = OPEN_SHOP_EXIT_LINES.flatMap(ofLine);
-    expect(shopExitRecordRest()).toBe(open.filter(([, , , , starlink]) => !starlink).length);
+    expect(shopExitRecordTotal()).toEqual({
+      starlink: open.filter(([, , , , starlink]) => starlink).length,
+      of: open.length,
+    });
     expect(words(renderToStaticMarkup(createElement(LikelyShopExitNote)))).toContain(
-      `Of the listed planes we saw leave these lines from Nov 8 to Dec 25, 2026 while united.com still showed the old Wi-Fi, our checks then read Starlink on: ${shopExitRecordsPhrase()}. On the other ${shopExitRecordRest()} they had not by the end of that time, when united.com stopped answering our checks. Later planes are not in these figures.`
+      `How earlier planes turned out: from Nov 8 to Dec 25, 2026, we saw 27 planes that the community sheet also listed leave these lines while united.com still showed their old Wi-Fi. Our later checks read Starlink on 25 of them (${shopExitRecordsPhrase()}). Then united.com stopped answering our checks, before we had read Starlink on the other 2. Later planes are not in these figures.`
     );
   });
 });
