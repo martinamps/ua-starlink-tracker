@@ -45,6 +45,7 @@ import {
   doneReadingTail,
   endUnitedCheck,
   recordUnitedCheckHeld,
+  recordUnitedCheckRefused,
   startReadingTail,
   unitedBudgetState,
 } from "./united-check-budget";
@@ -55,6 +56,7 @@ import {
   type UnitedCheckCategory,
   applyUnitedObservation,
   classifyUnitedCheck,
+  isKnownRefusal,
   logUnitedCheckFailure,
 } from "./united-verdict";
 
@@ -381,6 +383,7 @@ async function readPlaneStarlink(
 
         const verdict = classifyUnitedCheck(db, result, tailNumber, verdictLog);
         const { tailMismatch, resolvedTail } = verdict;
+        const knownRefusal = isKnownRefusal(db, verdict);
 
         applyUnitedObservation(db, verdict, {
           flightNumber: `UA${flightNumber}`,
@@ -411,7 +414,11 @@ async function readPlaneStarlink(
         span.setTag("wifi_provider", wifiProviderTag);
 
         const resultTag = VERIFIER_RESULT_TAG[verdict.category];
-        metrics.increment(COUNTERS.VERIFICATION_CHECK, { result: resultTag, ...checkTags });
+        if (knownRefusal) {
+          recordUnitedCheckRefused("verifier");
+        } else {
+          metrics.increment(COUNTERS.VERIFICATION_CHECK, { result: resultTag, ...checkTags });
+        }
         if (verdict.category === "mismatch") {
           span.setTag("result", "aircraft_mismatch");
           span.setTag("expected_tail", tailNumber);

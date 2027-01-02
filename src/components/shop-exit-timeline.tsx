@@ -73,6 +73,7 @@ export function LikelyShopExitLine({
       , {monthDay(d.left)} · Not in our count
       {d.readStarlink ? ` · Our check of ${site} read Starlink ${monthDay(d.readStarlink)}` : ""} ·
       Shown until {monthDay(d.shownUntil)}
+      {d.atLatest ? " at the latest" : ""}
     </span>
   );
 }
@@ -89,15 +90,15 @@ export function LikelyShopExitNote({ site = "united.com" }: { site?: string }) {
       Our flight data saw each of these leave a Starlink installation line on a ferry flight, and no
       list names it with Starlink yet: not the community fleet sheet, not our count. They are likely
       Starlink, not confirmed, and none is in our count, the tail list or any flight answer. A plane
-      leaves this list once a list names it, or five days after its ferry. If a list names it and
-      then takes it back, it stays off unless it leaves a fit line again. The airline's site often
-      shows the old Wi-Fi for a few days after a fit, so a check of ours that reads it then does not
-      take a plane off. Of the listed planes we saw leave these lines from{" "}
-      {monthDay(SHOP_EXIT_RECORD.from)} to {shortDate(SHOP_EXIT_RECORD.to)} while {site} still
-      showed the old Wi-Fi, our checks then read Starlink on: {shopExitRecordsPhrase()}. On the
-      other {shopExitRecordRest()} they had not by the end of that time, when {site} stopped
-      answering our checks. Later planes are not in these figures. Dates are the fit line's local
-      day.
+      leaves this list once a list names it, or five days after its ferry, not counting the time
+      when neither that sheet nor {site} can be read. If a list names it and then takes it back, it
+      stays off unless it leaves a fit line again. The airline's site often shows the old Wi-Fi for
+      a few days after a fit, so a check of ours that reads it then does not take a plane off. Of
+      the listed planes we saw leave these lines from {monthDay(SHOP_EXIT_RECORD.from)} to{" "}
+      {shortDate(SHOP_EXIT_RECORD.to)} while {site} still showed the old Wi-Fi, our checks then read
+      Starlink on: {shopExitRecordsPhrase()}. On the other {shopExitRecordRest()} they had not by
+      the end of that time, when {site} stopped answering our checks. Later planes are not in these
+      figures. Dates are the fit line's local day.
     </p>
   );
 }

@@ -72,8 +72,8 @@ export interface NextFlightAnswer {
   /** That the plane named can still be swapped, as the day's own page says it:
    * with the share that change, for an answer hours ahead. */
   trust?: string;
-  /** The departure's row in the list below: its own time, where the plane was
-   * found with one, and the line under it. */
+  /** The departure's row in the list below: its own clock time, where the plane
+   * was found with one on the day the row names, and the line under it. */
   row: { time?: string; state: string };
 }
 
@@ -303,6 +303,8 @@ export function nextFlightAnswer(
     }
     const { plane, origin, destination, departure } = found;
     const leg = origin && destination ? { origin, destination } : null;
+    const own =
+      departure !== null && origin === next.origin ? zonedDeparture(departure, next.zone) : null;
     const opening = foundOpening(
       unheldOn(flightNumber, { ...next, ...(leg ?? { origin: null, destination: null }) }),
       plane
@@ -323,8 +325,8 @@ export function nextFlightAnswer(
       kind,
       trust: plane.ahead?.brief ?? CHANGE_NOTE,
       row: {
-        ...(departure !== null && origin === next.origin
-          ? { time: zonedDeparture(departure, next.zone).full }
+        ...(own && own.day === zonedDeparture(next.expected, next.zone).day
+          ? { time: own.time }
           : {}),
         state: [plane.tail, plane.aircraft && aircraftName(plane.aircraft), wifi]
           .filter(Boolean)

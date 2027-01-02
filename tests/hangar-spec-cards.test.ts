@@ -62,7 +62,7 @@ describe("hangar spec cards read as separate words", () => {
         expect(t.text.startsWith(`${t.name} Seats `), t.text).toBe(true);
         // The range only where the spec has one, and never a dash or a blank.
         expect(t.text).toMatch(
-          / Seats [\d,–]+ Wingspan [\d.–]+ ft Length [\d.–]+ ft (Max range [\d,–]+ mi (\([^)]+\) )?)?First flight \d{4} Engines \S/
+          / Seats [\d,–]+ Wingspan [\d.–]+ ft Length [\d.–]+ ft (Max range [\d,–]+ mi (\([^)]+\) )?)?First flight \d{4} (\([^)]+\) )?Engines \S/
         );
         // The description points at the rows and the fact, both on the page.
         expect(t.describedBy).toHaveLength(2);

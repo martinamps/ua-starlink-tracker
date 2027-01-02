@@ -25,6 +25,7 @@ import {
   askDayAhead,
   countAnswerRecord,
   formatAnswerRecord,
+  formatAnswerTypes,
   outcomeOf,
   planesOnLeg,
   startAnswerRecordJobs,
@@ -412,12 +413,14 @@ describe("the plane that flew", () => {
     expect(say([draw("N9", { origin: "ORD", destination: "SFO" })])).toBe("unheard");
   });
 
-  test("seen at neither end is not checked, with what it would have said", () => {
+  test("seen at neither end is judged by number and hour, under a word of its own", () => {
     const nowhere = { origin: null, destination: null, landed_at: null };
     expect(say([draw("N1", nowhere)])).toBe("unplaced_right");
     expect(say([draw("N9", nowhere)])).toBe("unplaced_wrong");
     // A plane that was placed decides alone.
     expect(say([draw("N1"), draw("N9", nowhere)])).toBe("right");
+    // Two such planes that disagree are not guessed between either.
+    expect(say([draw("N1", nowhere), draw("N9", nowhere)])).toBe("unclear");
   });
 
   test("a plane that turned back gives way to the one that flew", () => {
@@ -652,13 +655,84 @@ describe("the daily count", () => {
     const [day] = countFrom("2026-06-10", AFTER_11);
     gauge.mockRestore();
     expect(formatAnswerRecord("UA", day)).toBe(
-      "answer-record UA day=2026-06-11 answers=3 right=1 wrong=0 not_checked=2 unplaced_right=0 unplaced_wrong=0 unheard=1 unclear=0 late=1 sweeps=2 whole_fleet=1"
+      "answer-record UA day=2026-06-11 answers=3 right=1 wrong=0 unplaced_right=0 unplaced_wrong=0 not_checked=2 unheard=1 unclear=0 late=1 sweeps=2 whole_fleet=1"
     );
     expect(lines).toContain(formatAnswerRecord("UA", day));
     expect(seen).toEqual(
       ANSWER_OUTCOMES.map((o) => ["answer_record.flights", day.outcomes[o], "united", o])
     );
     expect(seen.reduce((sum, [, n]) => sum + n, 0)).toBe(3);
+  });
+
+  test("a flight heard at no airport counts, its share shown; planes that disagree don't", () => {
+    for (const t of ["N1", "N2"]) listed(t);
+    without("N9");
+    for (const n of ["UA1", "UA2", "UA3", "UA4"]) keep(answer({ flight_number: n }));
+    addDraw("UA1", "N2", DEP + 600);
+    addDraw("UA2", "N9", DEP + 600);
+    addDraw("UA3", "N1", DEP + 600);
+    addDraw("UA3", "N9", DEP + 900);
+    addDraw("UA4", "N9", DEP + 600, { from: "IAH", to: "EWR" });
+    const [day] = countFrom("2026-06-10", AFTER_11);
+    expect(["UA1", "UA2", "UA3", "UA4"].map(outcome)).toEqual([
+      "unplaced_right",
+      "unplaced_wrong",
+      "unclear",
+      "wrong",
+    ]);
+    expect(formatAnswerRecord("UA", day)).toContain(
+      " answers=4 right=1 wrong=2 unplaced_right=1 unplaced_wrong=1 not_checked=1 unheard=0 unclear=1 late=0 "
+    );
+  });
+
+  test("a line for each type of the plane named, with its wrong flights and what flew", () => {
+    const typed = (tail: string, type: string) => {
+      listed(tail);
+      db.query("UPDATE starlink_planes SET Aircraft = ? WHERE TailNumber = ?").run(type, tail);
+    };
+    typed("N1", "Boeing 737 MAX 9");
+    typed("N2", "Boeing 737-9 MAX");
+    typed("N3", "ERJ-175");
+    // Off our list since: its type is the fleet's.
+    addFleet(db, "N4", "confirmed", { aircraftType: "Boeing 737-824" });
+    for (const t of ["N8", "N9"]) without(t);
+    const seen = { from: "IAH", to: "EWR" };
+    keep(answer({ flight_number: "UA1", tail_number: "N1" }));
+    addDraw("UA1", "N9", DEP + 600, seen);
+    keep(answer({ flight_number: "UA2", tail_number: "N2", departure_time: DEP + 60 }));
+    addDraw("UA2", "N8", DEP + 600);
+    addDraw("UA2", "N9", DEP + 600);
+    keep(answer({ flight_number: "UA3", tail_number: "N1" }));
+    addDraw("UA3", "N1", DEP + 600, seen);
+    keep(answer({ flight_number: "UA4", tail_number: "N2" }));
+    keep(answer({ flight_number: "UA5", tail_number: "N3" }));
+    addDraw("UA5", "N3", DEP + 600);
+    keep(answer({ flight_number: "UA6", tail_number: "N4" }));
+    keep(answer({ flight_number: "UA7", tail_number: "N5" }));
+    const [day] = countFrom("2026-06-10", AFTER_11);
+    const said = [
+      "answer-record-type UA day=2026-06-11 type=B737-800 answers=1 checked=0 wrong=0",
+      'answer-record-type UA day=2026-06-11 type=B737-MAX9 answers=4 checked=3 wrong=2 flights="UA1 IAH-EWR N1>N9, UA2 IAH-EWR N2>several"',
+      "answer-record-type UA day=2026-06-11 type=E175 answers=1 checked=1 wrong=0",
+      "answer-record-type UA day=2026-06-11 type=unknown answers=1 checked=0 wrong=0",
+    ];
+    expect(formatAnswerTypes("UA", day)).toEqual(said);
+    expect(lines.filter((l) => l.startsWith("answer-record-type "))).toEqual(said);
+  });
+
+  test("the days counted before the lines by type came are logged again, once", () => {
+    const counted = (date: string) => {
+      const noon = utc(`${date}T18:00:00Z`);
+      keep(answer({ flight_date: date, departure_time: noon, asked_at: noon - DAY }));
+    };
+    counted("2026-12-28");
+    counted("2026-12-29");
+    setMeta(db, COUNTED_TO_KEY, "2026-12-29", "UA");
+    const now = utc("2027-01-01T21:00:00Z");
+    const dates = () => countAnswerRecord(db, "UA", now).map((d) => d.date);
+    expect(dates()).toEqual(["2026-12-28", "2026-12-29", "2026-12-30"]);
+    expect(dates()).toEqual([]);
+    expect(getMeta(db, COUNTED_TO_KEY, "UA")).toBe("2026-12-30");
   });
 
   test("answers go after 90 days", () => {

@@ -151,10 +151,22 @@ describe("a plane is assigned", () => {
     for (const t of texts(a)) expect(t).not.toMatch(/likely|probably|verified|not confirmed/i);
   });
 
-  test.each([
-    ["AS672", LISTED],
-    ["AS330", MARKED],
-  ])("%s, on a plane our list alone counts, is a likely yes everywhere", async (fn, tail) => {
+  test("a 737 MAX 8 of the list is planned everywhere, a day ahead", async () => {
+    const a = await answers("AS330", TOMORROW);
+    expect(a.headline).toStartWith("AS330 on ");
+    expect(a.headline).toEndWith(`has a Starlink plane planned (${MARKED}, listed, not confirmed)`);
+    expect(a.description).toStartWith("AS330 on ");
+    expect(a.calendar).toContain(`Starlink planned: ${MARKED}`);
+    expect(a.calendarNote).toContain("Starlink listed\\, not confirmed.");
+    expect(a.api).toMatchObject({ hasStarlink: true, confidence: "likely" });
+    expect(a.any).toMatchObject({ hasStarlink: true, confidence: "likely" });
+    expect(checkAnyLead(a.any, false)).toMatchObject({ label: "Starlink planned" });
+    for (const t of a.tools) expect(t).toContain("Planned, not certain: flight AS330 on ");
+    for (const t of texts(a)) expect(t).not.toMatch(/verified|✅|Likely yes|(^|[^y] )Yes\b/);
+  });
+
+  test("a plane of a type not measured, on our list alone, is a likely yes everywhere", async () => {
+    const [fn, tail] = ["AS672", LISTED];
     const a = await answers(fn, TOMORROW);
     expect(a.headline).toStartWith(`Likely yes — ${fn} on `);
     expect(a.headline).toEndWith(`(${tail}, listed, not confirmed)`);
@@ -195,7 +207,7 @@ describe("a plane is assigned", () => {
     const { text } = await mcpTool(app, AS, "search_starlink_flights", { origin: "SEA" });
     const line = (fn: string) => text.split("\n").find((l) => l.startsWith(fn)) ?? "";
     expect(line("AS672")).toContain("likely: listed, not confirmed");
-    expect(line("AS330")).toContain("likely: listed, not confirmed");
+    expect(line("AS330")).toContain("planned, not certain: listed, not confirmed");
     expect(line("AS3300")).toContain(E175);
     expect(line("AS3300")).not.toContain("likely");
   });

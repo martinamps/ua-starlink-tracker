@@ -44,9 +44,10 @@
  *     line still open when the ferry left (SHOP_EXIT_LINES' closedAt). The listing is the sheet's, or one of our own that
  *     database/fit-line-listing.ts writes on the note and the exit before
  *     the sheet lists the jet. Outranks 1, 2 and 4 for five days from the
- *     ferry's departure, and nothing after: then the tail is whatever the
- *     rest of this ranking says. Never outranks 3 or 5, which already count
- *     it for good.
+ *     ferry's departure, not counting the time when neither the sheet nor
+ *     united.com could be read (shopExitEndSql), and nothing after: then the
+ *     tail is whatever the rest of this ranking says. Never outranks 3 or 5,
+ *     which already count it for good.
  * Equipped = 3, 5 or 7.
  */
 
@@ -192,8 +193,32 @@ export const SHOP_EXIT_LISTING_SECS = 72 * 3600;
  * ferry (N17413, N17596). Past the five days the count ends: a tail whose
  * reads still name its old provider is taken back, and one that has read
  * Starlink stands on that read.
+ *
+ * The five days are time in which the sheet or united.com could have confirmed
+ * the jet. While neither can be read the clock stands (shopExitEndSql): their
+ * silence says nothing then, and 33 of the 37 jets counted this way from 19 Nov
+ * to 25 Dec 2026 did read Starlink. A list that is read and that nobody edits
+ * is no such silence: a slow week looks the same, and the pages say after
+ * LIST_QUIET_DAYS that the list stands still.
  */
 export const SHOP_EXIT_STANDS_SECS = 5 * DAY_SEC;
+
+/**
+ * The longest a shop-exit count stands however long the silence, from the
+ * ferry's departure, so a jet counted wrongly cannot stay for good. It spans
+ * the longest silence of the sheet so far (21 days to 17 Nov 2026) with the
+ * five days around it.
+ */
+export const SHOP_EXIT_LONGEST_SECS = 30 * DAY_SEC;
+
+/**
+ * The sources that can confirm a counted jet (source-health.ts: those that
+ * decide United's count), and how long after the newest good read of either
+ * the clock still runs: the hours after which each counts as quiet there. A
+ * failed read or a restart is over long before.
+ */
+export const SHOP_EXIT_CONFIRMED_BY = ["sheet_scrape", "united_site"] as const;
+export const SHOP_EXIT_UNREAD_SECS = 6 * 3600;
 
 /** The stored exit, as united_fleet carries it (database/shop-exit.ts writes it). */
 export interface ShopExitStamp {
@@ -205,6 +230,8 @@ export interface ShopExitStamp {
   shop_exit_family: string | null;
   /** When a later lookup, still before the ferry was due, no longer listed it. */
   shop_exit_withdrawn_at?: number | null;
+  /** How long the clock has stood in silences that are over (shopExitEndSql). */
+  shop_exit_stood_secs?: number | null;
   /** When the sheet's listing of a tail we didn't hold as Starlink was noted. */
   sheet_listed_at: number | null;
   /** When the listing that stands now was noted, where the sheet dropped the
@@ -246,13 +273,15 @@ export interface FitNoteInput {
 /**
  * JS twin of shopExitSql: the listing (its airline and sheet_gid), the
  * tail's roster row (the stamp) and the sheet's fit note for the tail, if
- * any, make a shop-exit count at `nowSec`.
+ * any, make a shop-exit count at `nowSec`. `standsFrom` is the value of
+ * SHOP_EXIT_STANDS_FROM_SQL.
  */
 export function shopExitCounts(
   listing: { airline?: string | null; sheet_gid?: string | null } | null,
   stamp: ShopExitStamp | null | undefined,
   nowSec = unixNow(),
-  note: FitNoteInput | null = null
+  note: FitNoteInput | null = null,
+  standsFrom: number | null = null
 ): boolean {
   if (!listing || listing.airline !== "UA" || !stamp) return false;
   if (stamp.airline != null && stamp.airline !== listing.airline) return false;
@@ -260,11 +289,20 @@ export function shopExitCounts(
   const at = stamp.shop_exit_at;
   if (at === null || stamp.shop_exit_withdrawn_at != null) return false;
   if (!shopExitLineCounts(stamp.shop_exit_station, stamp.shop_exit_family, at)) return false;
+  const stood = stamp.shop_exit_stood_secs ?? 0;
   const near = (t: number | null | undefined) =>
-    t != null && Math.abs(at - t) <= SHOP_EXIT_LISTING_SECS;
+    t != null && t >= at - SHOP_EXIT_LISTING_SECS && t <= at + SHOP_EXIT_LISTING_SECS + stood;
   const tied =
     near(stamp.sheet_listed_at) || near(stamp.sheet_relisted_at) || fitNoteTies(note, stamp, at);
-  return tied && at + SHOP_EXIT_STANDS_SECS > nowSec;
+  return tied && shopExitEnd(at, stood, nowSec, standsFrom) > nowSec;
+}
+
+/** JS twin of shopExitEndSql, for a ferry that was not withdrawn. */
+function shopExitEnd(at: number, stood: number, nowSec: number, standsFrom: number | null): number {
+  const longest = at + SHOP_EXIT_LONGEST_SECS;
+  const due = at + SHOP_EXIT_STANDS_SECS + stood;
+  const standing = standsFrom !== null && nowSec > standsFrom && due > standsFrom;
+  return standing ? longest : Math.min(due, longest);
 }
 
 /** JS twin of fitNoteTiesSql. */
@@ -324,8 +362,17 @@ export function fitNoteTiesSql(uf: string): string {
  * uncounted on the first listing's time alone. NULL only where the first is.
  */
 function listingNearExitSql(uf: string): string {
-  return `(ABS(${uf}.shop_exit_at - ${uf}.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}
-          OR COALESCE(ABS(${uf}.shop_exit_at - ${uf}.sheet_relisted_at) <= ${SHOP_EXIT_LISTING_SECS}, 0))`;
+  return `(${notedNearExitSql(uf, "sheet_listed_at")}
+          OR COALESCE(${notedNearExitSql(uf, "sheet_relisted_at")}, 0))`;
+}
+
+/**
+ * A listing after the ferry may come later by the time neither source could be
+ * read: made in that time, we could only note it once the sheet answered.
+ */
+function notedNearExitSql(uf: string, noted: "sheet_listed_at" | "sheet_relisted_at"): string {
+  return `${uf}.${noted} BETWEEN ${uf}.shop_exit_at - ${SHOP_EXIT_LISTING_SECS}
+            AND ${uf}.shop_exit_at + ${SHOP_EXIT_LISTING_SECS} + COALESCE(${uf}.shop_exit_stood_secs, 0)`;
 }
 
 /**
@@ -334,7 +381,7 @@ function listingNearExitSql(uf: string): string {
  * exit already counted; the relisting only where the exit ties to it alone.
  */
 function listingNotedSql(uf: string): string {
-  return `CASE WHEN ABS(${uf}.shop_exit_at - ${uf}.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}
+  return `CASE WHEN ${notedNearExitSql(uf, "sheet_listed_at")}
             THEN ${uf}.sheet_listed_at
             ELSE COALESCE(${uf}.sheet_relisted_at, ${uf}.sheet_listed_at) END`;
 }
@@ -379,7 +426,7 @@ export function likelyTakenBackSql(uf: string): string {
 export function shopExitStandsSql(uf: string, now = SQL_NOW): string {
   return `(${shopExitTiedSql(uf)}
           AND ${uf}.shop_exit_withdrawn_at IS NULL
-          AND ${uf}.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} > ${now})`;
+          AND ${shopExitEndSql(uf, now)} > ${now})`;
 }
 
 /**
@@ -392,7 +439,7 @@ export function shopExitStandsSql(uf: string, now = SQL_NOW): string {
  * negative takes back, and "had not read Starlink on it" would not hold.
  */
 export function shopExitTakenBackSql(uf: string, now = SQL_NOW): string {
-  const end = shopExitEndSql(uf);
+  const end = shopExitEndSql(uf, now);
   return `(${shopExitTiedSql(uf)}
           AND ${end} <= ${now}
           AND ${uf}.shop_exit_seen_at < ${end}
@@ -465,13 +512,56 @@ export function shopExitSql(sp: string, now = SQL_NOW): string {
 }
 
 /**
- * SQL: when the united_fleet row aliased `uf`'s shop-exit count ends: five
- * days after the ferry's departure, or sooner, when a lookup made before the
- * ferry was due no longer listed it.
+ * SQL: the moment (unix seconds) from which the clock of every shop-exit count
+ * stands, unless the sheet or united.com gives a good read before it:
+ * SHOP_EXIT_UNREAD_SECS after the newest such read of either. It comes from
+ * what source-health.ts keeps in `meta`, so a restart moves nothing. NULL,
+ * and the clock runs, where neither has reported yet.
  */
-export function shopExitEndSql(uf: string): string {
-  const fiveDays = `${uf}.shop_exit_at + ${SHOP_EXIT_STANDS_SECS}`;
-  return `MIN(${fiveDays}, COALESCE(${uf}.shop_exit_withdrawn_at, ${fiveDays}))`;
+export const SHOP_EXIT_STANDS_FROM_SQL = `(SELECT CAST(MAX(CASE WHEN json_valid(_read.value)
+          THEN json_extract(_read.value, '$.lastSuccessAt') END) / 1000 AS INTEGER) + ${SHOP_EXIT_UNREAD_SECS}
+        FROM meta _read
+        WHERE _read.key IN (${SHOP_EXIT_CONFIRMED_BY.map((id) => `'UA:source_health.${id}'`).join(", ")}))`;
+
+/** SQL: when the five days of the row aliased `uf` are over, if the clock does not stand now. */
+const shopExitDueSql = (uf: string) =>
+  `(${uf}.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} + COALESCE(${uf}.shop_exit_stood_secs, 0))`;
+
+/**
+ * SQL over the united_fleet row aliased `uf`: its clock stands at `now`.
+ * Neither source can be read, and the five days were not over when that began:
+ * a count that has ended never comes back in a later silence. Never NULL.
+ */
+function shopExitClockStandsSql(uf: string, now: string): string {
+  return `COALESCE(${now} > ${SHOP_EXIT_STANDS_FROM_SQL}
+          AND ${shopExitDueSql(uf)} > ${SHOP_EXIT_STANDS_FROM_SQL}, 0)`;
+}
+
+/**
+ * SQL: when the united_fleet row aliased `uf`'s shop-exit count ends, as far as
+ * is known at `now`: five days after the ferry's departure, later by the time
+ * in which neither source could be read (shop_exit_stood_secs, which
+ * creditShopExitSilence adds to once a source answers), and at the latest
+ * SHOP_EXIT_LONGEST_SECS after it. While the clock stands that latest day is
+ * all we know. Sooner, when a lookup made before the ferry was due no longer
+ * listed it.
+ */
+export function shopExitEndSql(uf: string, now = SQL_NOW): string {
+  const longest = `${uf}.shop_exit_at + ${SHOP_EXIT_LONGEST_SECS}`;
+  return `MIN(${longest}, COALESCE(${uf}.shop_exit_withdrawn_at, ${longest}),
+          CASE WHEN ${shopExitClockStandsSql(uf, now)} THEN ${longest} ELSE ${shopExitDueSql(uf)} END)`;
+}
+
+/**
+ * SQL SET and WHERE of an UPDATE of united_fleet: a source answers at `now`
+ * after a silence, so each clock that stood keeps the time it stood, from
+ * where the silence began or the ferry left.
+ */
+export function creditSilenceSql(now: string): string {
+  return `SET shop_exit_stood_secs = COALESCE(shop_exit_stood_secs, 0)
+            + MAX(0, ${now} - MAX(shop_exit_at, ${SHOP_EXIT_STANDS_FROM_SQL}))
+          WHERE airline = 'UA' AND shop_exit_at IS NOT NULL
+            AND ${shopExitClockStandsSql("united_fleet", now)}`;
 }
 
 /**
@@ -519,7 +609,7 @@ export function shopExitTimelineColumnsSql(sp: string, now = SQL_NOW): string {
       WHERE ${x}.tail_number = ${sp}.TailNumber AND ${x}.airline = ${sp}.airline
         AND ${exitListingSql(sp)} AND ${shopExitTiedSql(x)}
         AND ${x}.shop_exit_withdrawn_at IS NULL
-        AND ${start} < ${shopExitEndSql(x)}
+        AND ${start} < ${shopExitEndSql(x, now)}
         AND NOT ${readBefore(UNITED_STARLINK_READ_WHERE, start)}
         AND (${fitListedForExitSql(x)} OR ${readBefore(UNITED_OTHER_READ_WHERE, start)})
         AND NOT ${shopExitTakenBackSql(x, now)}
@@ -703,7 +793,7 @@ export function tailEquippedSql(tailExpr: string, airlineExpr?: string): string 
 
 /**
  * SQL: the tail has a listing counted for good (lastingEquippedSql), leaving
- * out a shop-exit count that ends by itself in five days. For what orders our
+ * out a shop-exit count that ends by itself. For what orders our
  * checks, which a count that may be taken back must not move.
  */
 export function lastingTailEquippedSql(tailExpr: string, airlineExpr?: string): string {
@@ -800,17 +890,26 @@ export function shopExitOnlySql(sp: string): string {
   return `(${shopExitSql(sp)} AND NOT ${lastingEquippedSql(sp)})`;
 }
 
+/** SQL: since when neither source could be read, while the clock of the row aliased `uf` stands for it. */
+export function shopExitUnreadSinceSql(uf: string, now = SQL_NOW): string {
+  return `CASE WHEN ${uf}.shop_exit_at IS NOT NULL AND ${shopExitClockStandsSql(uf, now)}
+          THEN ${SHOP_EXIT_STANDS_FROM_SQL} - ${SHOP_EXIT_UNREAD_SECS} END`;
+}
+
 /**
  * The exit's own facts for the listing aliased `sp`, whether or not it
  * counts, and `shop_exit_fit_line`, 1 where the listing is our own fit-line
  * listing, so a reader is told the sheet's fit note counted it, not a listing.
  */
 export function shopExitFactColumnsSql(sp: string): string {
-  const col = (c: string) =>
-    `(SELECT _sxf.${c} FROM united_fleet _sxf
+  const fact = (expr: string) =>
+    `(SELECT ${expr} FROM united_fleet _sxf
       WHERE _sxf.tail_number = ${sp}.TailNumber AND _sxf.airline = ${sp}.airline)`;
+  const col = (c: string) => fact(`_sxf.${c}`);
   return `${col("shop_exit_at")} AS shop_exit_at, ${col("shop_exit_station")} AS shop_exit_station,
        ${col("shop_exit_to")} AS shop_exit_to, ${col("shop_exit_flight")} AS shop_exit_flight,
+       ${fact(shopExitEndSql("_sxf"))} AS shop_exit_ends_at,
+       ${fact(shopExitUnreadSinceSql("_sxf"))} AS shop_exit_unread_since,
        CASE WHEN ${sp}.sheet_gid IS '${FIT_LINE_GID}' THEN 1 ELSE 0 END AS shop_exit_fit_line`;
 }
 

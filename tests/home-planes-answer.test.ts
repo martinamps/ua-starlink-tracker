@@ -45,7 +45,7 @@ describe("United's planes claim beside our share", () => {
 
   test("it names both sides of the gap, and no one-sided count", () => {
     expect(visible).toContain("about 1,600 planes");
-    expect(visible).toContain("mostly CRJ-200s without Starlink, many of them parked");
+    expect(visible).toContain("mostly SkyWest's older CRJ-200s, which don't have Starlink.");
     // Planes that left United leave our total too (roster.ts LEFT_FLEET_AFTER_SEC).
     expect(visible).not.toMatch(/A319s|A320s/);
     expect(visible).toContain("It leaves out the ERJ-145s");

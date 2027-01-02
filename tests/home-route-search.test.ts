@@ -205,11 +205,21 @@ describe("a day sent on a red-eye route", () => {
   });
 });
 
-/** 05:30 UTC, 40 days out: 21:30 the evening before in Los Angeles. */
+/** 05:30 UTC, 40 days out: 21:30 the evening before in Los Angeles, 22:30 in
+ * its summer. */
 const UTC_DAY = utcDay(Date.now() + 40 * DAY_MS);
 const EVENING = new Date(`${UTC_DAY}T05:30:00Z`);
 const TODAY = utcDay(EVENING.getTime() - DAY_MS);
 const TOMORROW = UTC_DAY;
+/** When UTC_DAY begins in Los Angeles: 07:00 UTC in its summer, 08:00 in its
+ * winter. Typed as 08:00 alone, this failed on every day whose 40th day ahead
+ * was in summer time, from February 3, 2027. */
+const PACIFIC_MIDNIGHT = [7, 8]
+  .map((hour) => Date.parse(`${UTC_DAY}T0${hour}:00:00Z`))
+  .find(
+    (ms) =>
+      new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" }) === UTC_DAY
+  ) as number;
 
 browserDescribe(import.meta.path, NO_CHROMIUM, "the day choice in a browser", () => {
   let browserDb: Database;
@@ -327,13 +337,13 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the day choice in a browser", ()
 
   test("near midnight, Today is the day of the tap, by the viewer's clock", async () => {
     // 23:59:30 in Los Angeles, already the next day in UTC.
-    const lateEvening = new Date(`${UTC_DAY}T07:59:30Z`);
+    const lateEvening = new Date(PACIFIC_MIDNIGHT - 30_000);
     const { page, close } = await open(true, lateEvening);
     await chip(page, "Today").click();
     expect(await page.locator("#home-route-date").inputValue()).toBe(TODAY);
     // Past midnight, the page still open: Today is now the new day, and the
     // day picked before it says Other day.
-    await page.clock.setFixedTime(new Date(`${UTC_DAY}T08:00:30Z`));
+    await page.clock.setFixedTime(new Date(PACIFIC_MIDNIGHT + 30_000));
     await page.locator("#home-route-date").dispatchEvent("change");
     expect(await pressed(page)).toEqual(["other"]);
     await chip(page, "Today").click();

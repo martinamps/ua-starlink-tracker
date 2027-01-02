@@ -245,8 +245,13 @@ describe("the tracker job keeps each dated chart", () => {
     expect(changes).toMatch(/737 MAX 9\s*:\s*4 to 24 connected \(\+20\)\./);
     expect(changes).toContain("We hold no earlier reading");
     const named = plain(sectionOf(html, "Planes we name by tail"));
-    expect(named).toContain("1 plane, 737 MAX 8: N800AS");
-    expect(named).toContain("it is not the day it was fitted");
+    // Our list alone names it: likely, and not one that "had Starlink by then".
+    expect(named).toMatch(/1 plane, 737 MAX 8, likely\s?: N800AS/);
+    expect(named).toContain("which can be before or after the day it was fitted");
+    expect(named).toContain(
+      '"Likely" marks a plane that is on our list and that we can\'t confirm.'
+    );
+    expect(named).not.toContain("had Starlink by");
     // The chart's 36 mainline jets beside the one tail we name.
     // The sentence counts the planes the list shows, a tail off the roster included.
     expect(named).toMatch(/counts 36 mainline jets connected; we name 2 by tail/);

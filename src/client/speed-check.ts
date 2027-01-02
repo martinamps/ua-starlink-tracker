@@ -11,7 +11,6 @@
  * not offered a check again, one only typed is still asked for its report.
  */
 import { fmt, mbps } from "../components/ui/format";
-import { meterWidth } from "./meter";
 
 /** Shared with the server, which holds the payload to the same numbers. */
 export const SPEED_PAYLOAD_BYTES = 4 * 1024 * 1024;
@@ -24,6 +23,11 @@ export const SPEED_WORDS = { ping: "ping", down: "down", sample: "sample" } as c
 
 const PING_WAIT_MS = 3000;
 const POST_WAIT_MS = 6000;
+/** A download this small is mostly the connection getting up to speed, so it
+ * reads low: on a test link at a satellite's delay, 32 to 37 Mbps for a real
+ * 200. One that ran this long was on a slow link, which it reads about right,
+ * or stalled, which says nothing of a faster one. */
+const FULL_SPEED_MS = 5000;
 
 const at = (word: keyof typeof SPEED_WORDS) => [...SPEED_PATH, SPEED_WORDS[word]].join("/");
 /** A fresh query on every ask, so no cache between here and us can answer it. */
@@ -34,6 +38,8 @@ interface SpeedResult {
   /** Bytes read after the first piece arrived, and the time they took. */
   bytes: number;
   ms: number;
+  /** How long the download ran from there: past `ms` where it stalled. */
+  ranMs: number;
   rttMs: number;
   token: string | null;
 }
@@ -72,7 +78,7 @@ async function roundTrip(): Promise<number | null> {
 /** The clock starts when the first piece arrives, so the wait for the server
  * to answer is the round trip's, not the download's. */
 async function download(): Promise<
-  { bytes: number; ms: number; token: string | null } | "limited" | null
+  { bytes: number; ms: number; ranMs: number; token: string | null } | "limited" | null
 > {
   const abort = new AbortController();
   const stop = setTimeout(() => abort.abort(), SPEED_DOWNLOAD_CAP_MS);
@@ -101,7 +107,7 @@ async function download(): Promise<
       bytes += piece.value.length;
       last = now;
     }
-    return { bytes, ms: last - start, token };
+    return { bytes, ms: last - start, ranMs: performance.now() - start, token };
   } catch {
     return null;
   } finally {
@@ -127,6 +133,12 @@ function resultLine(r: SpeedResult): string {
   return `Download ${mbps((r.bytes * 8) / r.ms / 1000)} · Round trip ${fmt(r.rttMs)} ms`;
 }
 
+const SHORT_LINE =
+  "A check this short can't show the full speed. The plane's Wi-Fi is probably faster.";
+const ASK_LINE =
+  "Send the number of the flight you're on, and we'll show the plane our stored record has on it.";
+const SAVED_LINE = "Saved, but a check this small doesn't count toward a speed figure.";
+
 const FAILED: Record<"limited" | "unreachable" | "too_little", string> = {
   limited: "No more speed checks for now. Try again in an hour.",
   unreachable: "We couldn't reach our server just now, so there's no result.",
@@ -136,17 +148,18 @@ const FAILED: Record<"limited" | "unreachable" | "too_little", string> = {
 /** The server's answer to a posted result. */
 export interface SpeedKept {
   recorded: boolean;
-  /** Toward the airline's figure: tied to a plane our record counts as Starlink. */
+  /** Tied to a plane our record counts as Starlink, as an airline's figure asks. */
   counts: boolean;
-  /** Toward its type's figure too: that plane's type has a page. */
+  /** That plane's type has a page too, as a type's figure asks. */
   type: boolean;
   /** Kept with no plane yet: the server holds the flight to name one from
    * its flight records within SPEED_SETTLE_WINDOW_SEC. Absent otherwise. */
   later?: true;
 }
 
-async function post(r: SpeedResult, flight: string | null): Promise<SpeedKept | null> {
-  if (!r.token || navigator.webdriver) return null;
+/** Whether the server kept the result. */
+async function post(r: SpeedResult, flight: string | null): Promise<boolean> {
+  if (!r.token || navigator.webdriver) return false;
   try {
     const res = await timed(POST_WAIT_MS, (signal) =>
       fetch(at("sample"), {
@@ -161,45 +174,11 @@ async function post(r: SpeedResult, flight: string | null): Promise<SpeedKept | 
         signal,
       })
     );
-    if (res.status !== 200) return null;
-    const body = (await res.json()) as Partial<Record<keyof SpeedKept, unknown>>;
-    return {
-      recorded: body.recorded === true,
-      counts: body.counts === true,
-      type: body.type === true,
-      ...(body.later === true ? { later: true as const } : {}),
-    };
+    if (res.status !== 200) return false;
+    return ((await res.json()) as Partial<SpeedKept>).recorded === true;
   } catch {
-    return null;
+    return false;
   }
-}
-
-function savedLine(kept: SpeedKept | null, flight: string | null) {
-  if (!kept?.recorded) return "Not saved this time.";
-  if (kept.type) return "Saved. It counts toward your plane type's figure on this site.";
-  if (kept.counts) return "Saved. It counts toward this site's fleet-wide figure.";
-  if (!flight)
-    return "Saved. Type your flight number above, and your next check can count toward a figure.";
-  if (kept.later)
-    return "Saved. Our schedule doesn't show your flight's plane yet. If our flight records name it within two days and it has Starlink on our record, this check counts then.";
-  return "Saved, but our records couldn't tie it to a Starlink plane, so it won't count toward a figure.";
-}
-
-/** The box's count of the airline's checks, one up for a check of theirs
- * that counts: the server drew it before this check was kept. */
-function countOneMore(): void {
-  const box = document.getElementById("psgr-speed-progress");
-  const count = document.getElementById("psgr-speed-count");
-  if (!box || !count) return;
-  const n = Number(box.dataset.samples) + 1;
-  const needed = Number(box.dataset.needed);
-  if (!Number.isFinite(n) || !(needed > 0)) return;
-  box.dataset.samples = String(n);
-  count.textContent = `${fmt(n)}, yours included`;
-  const bar = document.querySelector<HTMLElement>("#psgr-speed-meter [role=img]");
-  bar?.setAttribute("aria-label", `${fmt(n)} of ${fmt(needed)} checks`);
-  const fill = bar?.firstElementChild as HTMLElement | null;
-  if (fill) fill.style.width = meterWidth(n / needed);
 }
 
 /** `flightFor` gives the flight the banner sent, else one typed in it and
@@ -212,14 +191,16 @@ export function wireSpeedCheck(
   try {
     const button = document.getElementById("psgr-speed-run") as HTMLButtonElement | null;
     const result = document.getElementById("psgr-speed-result");
+    const short = document.getElementById("psgr-speed-short");
     const saved = document.getElementById("psgr-speed-saved");
-    if (!button || !result || !saved) return;
+    if (!button || !result || !short || !saved) return;
     const show = (el: HTMLElement, text: string) => {
       el.textContent = text;
       el.classList.remove("hidden");
     };
     button.addEventListener("click", async () => {
       button.disabled = true;
+      short.classList.add("hidden");
       saved.classList.add("hidden");
       show(result, "Testing…");
       const outcome = await measure();
@@ -227,11 +208,19 @@ export function wireSpeedCheck(
         show(result, FAILED[outcome.failed]);
       } else {
         show(result, resultLine(outcome.result));
+        if (outcome.result.ranMs < FULL_SPEED_MS) show(short, SHORT_LINE);
+        // Both speak of a figure that this check can't give.
+        document.getElementById("psgr-speed-progress")?.classList.add("hidden");
+        const why = document.getElementById("psgr-ask-why");
+        if (why) {
+          // Its shorter line keeps the room, so the result below doesn't jump.
+          why.style.minHeight = `${why.offsetHeight}px`;
+          why.textContent = ASK_LINE;
+        }
         const flight = flightFor();
         const kept = await post(outcome.result, flight);
-        show(saved, savedLine(kept, flight));
-        if (kept?.recorded) onSaved?.(flight);
-        if (kept?.counts) countOneMore();
+        show(saved, kept ? SAVED_LINE : "Not saved this time.");
+        if (kept) onSaved?.(flight);
       }
       button.disabled = false;
     });

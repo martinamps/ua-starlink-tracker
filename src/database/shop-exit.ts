@@ -26,11 +26,14 @@ import { reconcileFitLineListings } from "./fit-line-listing";
 import {
   OPEN_SHOP_EXIT_LINES,
   SHOP_EXIT_LINES,
+  SHOP_EXIT_LONGEST_SECS,
   SHOP_EXIT_STANDS_SECS,
+  creditSilenceSql,
+  shopExitEndSql,
   shopExitLineCounts,
   shopExitLineSql,
 } from "./sql/equipped";
-import { unixNow } from "./sql/windows";
+import { DAY_SEC, unixNow } from "./sql/windows";
 
 /**
  * United's ferry block: every exit out of a fit line we have seen flew one of
@@ -257,7 +260,7 @@ function keepShopExit(
   if (!roster) return null;
   const family = normalizeAircraftType(roster.aircraft_type ?? roster.listed_type);
   // An exit from a line that counts nothing never replaces one from a line
-  // that does, for the five days that exit can count, whether or not a
+  // that does, for as long as that exit can count, whether or not a
   // listing ties it yet: the sheet's listing or fit note often comes hours
   // after the ferry, and a reposition out of another station in between (a
   // UA3900s leg out of TPA or MCO) would have taken the exit it ties to.
@@ -267,13 +270,15 @@ function keepShopExit(
   // The first sighting of an exit keeps its time; a rescheduled ferry moves
   // only the departure, and a later move stops at SAME_EXIT_SECS past the
   // first sighting (or where it already stood): a ferry first seen further
-  // ahead than that keeps its own time.
+  // ahead than that keeps its own time. A departure moved later takes the move
+  // off what its clock has stood: that time now lies before the ferry.
   const res = db
     .query(
       `UPDATE united_fleet SET
+         shop_exit_stood_secs = CASE WHEN ${SAME_EXIT}
+           THEN MAX(0, shop_exit_stood_secs - MAX(0, ${MOVED_EXIT_AT} - shop_exit_at)) END,
          shop_exit_seen_at = CASE WHEN ${SAME_EXIT} THEN shop_exit_seen_at ELSE ?4 END,
-         shop_exit_at = CASE WHEN ${SAME_EXIT}
-           THEN MIN(?1, MAX(shop_exit_at, shop_exit_seen_at + ?3)) ELSE ?1 END,
+         shop_exit_at = CASE WHEN ${SAME_EXIT} THEN ${MOVED_EXIT_AT} ELSE ?1 END,
          shop_exit_station = ?2, shop_exit_to = ?5, shop_exit_flight = ?6,
          shop_exit_family = ?7, shop_exit_withdrawn_at = NULL
        WHERE tail_number = ?8 AND airline = 'UA' ${keepsCounting}
@@ -288,6 +293,16 @@ function keepShopExit(
     { tail, station: exit.station, family }
   );
   return exit;
+}
+
+/**
+ * A good read of the sheet or of united.com ends a silence of both: what each
+ * exit's clock stood in it is kept with the exit (shopExitEndSql). Called
+ * before that read is recorded, in the same transaction, since the silence is
+ * measured from the read before it (source-health.ts).
+ */
+export function creditShopExitSilence(db: Database, now = unixNow()): void {
+  db.query(`UPDATE united_fleet ${creditSilenceSql("?1")}`).run(now);
 }
 
 /**
@@ -320,11 +335,13 @@ function noteWithdrawnFerry(
 const SAME_EXIT = `shop_exit_at IS NOT NULL AND shop_exit_station IS ?2
            AND ABS(shop_exit_at - ?1) <= ?3`;
 
+const MOVED_EXIT_AT = "MIN(?1, MAX(shop_exit_at, shop_exit_seen_at + ?3))";
+
 // The stored exit is from a line and type that count, not withdrawn, and
-// inside the five days it can count at ?4, the lookup's clock.
+// can still count at ?4, the lookup's clock.
 const MEASURED_STAMP_STANDS = `${shopExitLineSql("united_fleet")}
            AND shop_exit_withdrawn_at IS NULL
-           AND shop_exit_at + ${SHOP_EXIT_STANDS_SECS} > ?4`;
+           AND ${shopExitEndSql("united_fleet", "?4")} > ?4`;
 
 /** The exit as a reader is told it, from the stamp's own columns. */
 export interface ShopExitFacts {
@@ -334,6 +351,12 @@ export interface ShopExitFacts {
   departsAt: number;
   /** Set only when a lookup made before the ferry was due no longer listed it. */
   withdrawnAt?: number;
+  /** When the count ends (shopExitEndSql). Set only where that is later than
+   * five days after the ferry: for a time neither source could be read. */
+  endsAt?: number;
+  /** Set only while neither can be: the last good read of either. `endsAt` is
+   * then the latest day the count can end. */
+  unreadSince?: number;
   /** Set only when the listing counted is our own fit-line listing
    * (fit-line-listing.ts): the sheet's fit note ties the exit, and the sheet
    * does not list the jet yet. */
@@ -349,18 +372,23 @@ export interface ShopExitColumns {
   shop_exit_to: string | null;
   shop_exit_flight: string | null;
   shop_exit_withdrawn_at?: number | null;
+  shop_exit_ends_at?: number | null;
+  shop_exit_unread_since?: number | null;
   /** 1 where the listing is our own fit-line listing (shopExitFactColumnsSql). */
   shop_exit_fit_line?: number | null;
 }
 
 function exitFacts(r: Partial<ShopExitColumns>): ShopExitFacts | null {
   if (r.shop_exit_at == null || !r.shop_exit_station) return null;
+  const late = (r.shop_exit_ends_at ?? 0) > r.shop_exit_at + SHOP_EXIT_STANDS_SECS;
   return {
     station: r.shop_exit_station,
     to: r.shop_exit_to ?? null,
     flight: r.shop_exit_flight ?? null,
     departsAt: r.shop_exit_at,
     ...(r.shop_exit_withdrawn_at != null ? { withdrawnAt: r.shop_exit_withdrawn_at } : {}),
+    ...(late ? { endsAt: r.shop_exit_ends_at as number } : {}),
+    ...(late && r.shop_exit_unread_since != null ? { unreadSince: r.shop_exit_unread_since } : {}),
     ...(r.shop_exit_fit_line === 1 ? { fitLine: true as const } : {}),
   };
 }
@@ -393,26 +421,42 @@ function exitPhrase(e: ShopExitFacts): string {
   return `${flight} from ${stationPhrase(e.station)}${e.to ? ` to ${e.to}` : ""} on ${stationDay(e, e.departsAt)}`;
 }
 
+/** What the day a count ended or ends is to its ferry. */
+function endPhrase(e: ShopExitFacts, site: string): string {
+  if (e.endsAt === undefined) return "five days after that flight";
+  return e.endsAt >= e.departsAt + SHOP_EXIT_LONGEST_SECS
+    ? `${SHOP_EXIT_LONGEST_SECS / DAY_SEC} days after that flight`
+    : `five days after that flight, not counting the time when neither the sheet nor ${site} could be read`;
+}
+
 /**
  * How a shop-exit count is told to a reader while it stands. It names both
- * sources and the day the count ends unless our checks catch up, and
- * promises only what the code does: the count ends on the clock unless our
+ * sources and the day the count ends unless our checks catch up, or, while
+ * neither source can be read, that its days stand still and the latest day
+ * it can end. It promises only what the code does: the count ends on the clock unless our
  * own reads have confirmed the plane by then (a lasting count, 3 or 5 in
  * sql/equipped.ts), whether or not a read was made.
  */
 export function shopExitNote(e: ShopExitFacts, site = "united.com"): string {
-  const ends = stationDay(e, e.departsAt + SHOP_EXIT_STANDS_SECS);
+  const ends = stationDay(e, shopExitEndsAt(e));
+  const phrase = endPhrase(e, site);
+  const held =
+    e.unreadSince === undefined
+      ? null
+      : `Neither the sheet nor ${site} could be read since ${stationDay(e, e.unreadSince)}, so the five days this count has from that flight stand still until one of them can, to ${ends} at the latest.`;
   if (e.fitLine) {
-    return `Counted on two sources: the community fleet sheet's notes have this aircraft being fitted with Starlink at ${stationPhrase(e.station)}, and our flight data shows it leaving that installation line on ${exitPhrase(e)}. The sheet does not list it with Starlink yet, and our checks of ${site} have not confirmed Starlink on it; the site often lags an installation by a few days. Unless our checks confirm Starlink on it by ${ends}, five days after that flight, this count ends then. If the sheet lists it meanwhile, that listing keeps it counted past that day unless our checks then read another provider, or no Wi-Fi, on it. Before then, the count is taken back at once if the sheet drops its note, or our checks read another provider on it after that flight.`;
+    return `Counted on two sources: the community fleet sheet's notes have this aircraft being fitted with Starlink at ${stationPhrase(e.station)}, and our flight data shows it leaving that installation line on ${exitPhrase(e)}. The sheet does not list it with Starlink yet, and our checks of ${site} have not confirmed Starlink on it; the site often lags an installation by a few days. ${held ? `${held} Once they are over, this count ends unless our checks have confirmed Starlink on it by then.` : `Unless our checks confirm Starlink on it by ${ends}, ${phrase}, this count ends then.`} If the sheet lists it meanwhile, that listing keeps it counted past that day unless our checks then read another provider, or no Wi-Fi, on it. Before then, the count is taken back at once if the sheet drops its note, or our checks read another provider on it after that flight.`;
   }
-  return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our flight data shows it leaving the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} have not confirmed Starlink on it yet; the site often lags an installation by a few days. If our checks still read another provider, or no Wi-Fi, on it on ${ends}, five days after that flight, the count is taken back.`;
+  return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our flight data shows it leaving the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} have not confirmed Starlink on it yet; the site often lags an installation by a few days. ${held ? `${held} Once they are over, the count is taken back unless our checks have confirmed Starlink on it by then.` : `If our checks still read another provider, or no Wi-Fi, on it on ${ends}, ${phrase}, the count is taken back.`}`;
 }
 
-/** When a shop-exit count ends: five days after the ferry's departure, or
- * when the ferry was withdrawn. */
-export function shopExitEndsAt(e: Pick<ShopExitFacts, "departsAt" | "withdrawnAt">): number {
-  const fiveDays = e.departsAt + SHOP_EXIT_STANDS_SECS;
-  return e.withdrawnAt != null ? Math.min(e.withdrawnAt, fiveDays) : fiveDays;
+/** When a shop-exit count ends: five days after the ferry's departure, later
+ * for a time neither source could be read, or when the ferry was withdrawn. */
+export function shopExitEndsAt(
+  e: Pick<ShopExitFacts, "departsAt" | "withdrawnAt" | "endsAt">
+): number {
+  const end = e.endsAt ?? e.departsAt + SHOP_EXIT_STANDS_SECS;
+  return e.withdrawnAt != null ? Math.min(e.withdrawnAt, end) : end;
 }
 
 /**
@@ -423,10 +467,10 @@ export function shopExitEndsAt(e: Pick<ShopExitFacts, "departsAt" | "withdrawnAt
  */
 export function shopExitTakenBackNote(e: ShopExitFacts, site = "united.com"): string {
   const ended = stationDay(e, shopExitEndsAt(e));
-  if (e.withdrawnAt != null && e.withdrawnAt < e.departsAt + SHOP_EXIT_STANDS_SECS) {
+  if (e.withdrawnAt != null && e.withdrawnAt === shopExitEndsAt(e)) {
     return `Correction (${ended}): we counted this aircraft on the community sheet's listing and our flight data showing it due to leave the Starlink installation line on ${exitPhrase(e)}. A later lookup, made before that flight was due, no longer listed it, so the count was taken back.`;
   }
-  return `Correction (${ended}): we counted this aircraft on the community sheet's listing and our flight data showing it leave the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} had not read Starlink on it by ${ended}, five days after that flight, so the count was taken back.`;
+  return `Correction (${ended}): we counted this aircraft on the community sheet's listing and our flight data showing it leave the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} had not read Starlink on it by ${ended}, ${endPhrase(e, site)}, so the count was taken back.`;
 }
 
 /** "Melbourne, FL for the 737 MAX 9, and Wichita, KS for the 737 MAX 8":
@@ -530,8 +574,8 @@ export interface LikelyShopExitColumns extends Partial<ShopExitColumns> {
 /**
  * A plane seen leaving a fit line that no list names, as a reader is told it:
  * the ferry, the day it leaves the likely list unless a list names it first
- * (five days after the ferry, as a counted exit's clock), and our first
- * Starlink read since, if any. Every day is the fit line's own.
+ * (on a counted exit's clock, shopExitEndsAt), and our first Starlink read
+ * since, if any. Every day is the fit line's own.
  */
 export interface LikelyShopExit {
   exit: ShopExitFacts;
@@ -547,11 +591,19 @@ export function likelyShopExitOf(r: LikelyShopExitColumns): LikelyShopExit | nul
 export function likelyShopExitDays(
   l: LikelyShopExit,
   now = unixNow()
-): { left: string; departed: boolean; shownUntil: string; readStarlink: string | null } {
+): {
+  left: string;
+  departed: boolean;
+  shownUntil: string;
+  /** Neither source can be read, so `shownUntil` is the latest day, not the day. */
+  atLatest: boolean;
+  readStarlink: string | null;
+} {
   return {
     left: stationDay(l.exit, l.exit.departsAt),
     departed: l.exit.departsAt <= now,
-    shownUntil: stationDay(l.exit, l.exit.departsAt + SHOP_EXIT_STANDS_SECS),
+    shownUntil: stationDay(l.exit, shopExitEndsAt(l.exit)),
+    atLatest: l.exit.unreadSince !== undefined,
     readStarlink: l.readStarlinkAt != null ? stationDay(l.exit, l.readStarlinkAt) : null,
   };
 }

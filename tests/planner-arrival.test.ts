@@ -20,6 +20,7 @@ import {
 } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { airportPlaceName } from "../src/utils/airport-names";
+import { NAMES_BEYOND_TABLE } from "../src/utils/airport-other-names";
 import { resolveAirport } from "../src/utils/airport-search";
 import { airportTimezone } from "../src/utils/airport-tz";
 import { bodyOf, elementAttrs, jsonOf, openSnapshot, readableText } from "./helpers";
@@ -144,7 +145,7 @@ describe("a search named in the planner's address", () => {
     }
   });
 
-  test("a code the names table lacks gets no name, never another airport's", async () => {
+  test("a code the names table lacks gets its own name or none, never another airport's", async () => {
     // Read as typed text, AZO (Kalamazoo) found "Santa Maria, Azores", YAK
     // (Yakutat) "Yakima" and BUS "Houston Bush Intercontinental".
     const held = uaPairs.find((p) => airportPlaceName(p.destination)) as Pair;
@@ -159,7 +160,7 @@ describe("a search named in the planner's address", () => {
         const html = await page(path);
         const id = path.includes(`origin=${code}`) ? "origin" : "destination";
         expect(elementAttrs(html, id).value, path).toBe(code);
-        expect(hintOf(html, id), path).toBe("");
+        expect(hintOf(html, id), path).toBe(NAMES_BEYOND_TABLE[code] ?? "");
       }
     }
     // Every airport on record that the names table lacks, and one it holds.
@@ -176,7 +177,7 @@ describe("a search named in the planner's address", () => {
           const html = await page(`/route-planner?origin=${code}`);
           if (elementAttrs(html, "origin").value !== code) continue;
           unnamed++;
-          expect(hintOf(html, "origin"), code).toBe("");
+          expect(hintOf(html, "origin"), code).toBe(NAMES_BEYOND_TABLE[code] ?? "");
         }
       }
     }

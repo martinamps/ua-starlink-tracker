@@ -7,6 +7,7 @@
  */
 import { sisterLinkAttr } from "../airlines/sister-links";
 import { zonedDeparture } from "../components/ui/format";
+import { type ListedDoubt, doubtClause, doubtWord } from "../components/ui/listed-doubt";
 import { airborneWindow, isAirborneAt } from "../utils/airborne-window";
 import { esc } from "./esc";
 import { meterHtml } from "./meter";
@@ -46,6 +47,9 @@ export interface AirData {
    * and so links each leg to the page on its airline's site. Absent where
    * every flight page is this site's own. */
   sites?: string[];
+  /** The tails we aren't sure of, with the word each takes (listed-doubt.ts).
+   * Absent where there are none. */
+  doubts?: Record<string, ListedDoubt>;
 }
 
 /** A leg as the drawing code reads it. */
@@ -62,6 +66,7 @@ export interface AirLeg {
   departure: number;
   arrival: number;
   aircraftType: string | null;
+  doubt: ListedDoubt;
   /** x0 y0 cx cy x2 y2, or null off the map. */
   curve: [number, number, number, number, number, number] | null;
 }
@@ -88,6 +93,7 @@ export function expandAir(data: AirData): AirLeg[] {
       departure: data.asOf + d,
       arrival: data.asOf + a,
       aircraftType: data.aircraftTypes[ti] ?? null,
+      doubt: data.doubts?.[tail] ?? {},
       curve: ctl && p0 && p2 ? [p0[0], p0[1], ctl[0], ctl[1], p2[0], p2[1]] : null,
     };
   });
@@ -127,8 +133,10 @@ export function airRowHtml(l: AirLeg, zones: Record<string, string>, at: number)
     ? `<a href="/fleet/${esc(l.tail)}" class="font-mono text-secondary hover:text-accent">${esc(l.tail)}</a>`
     : `<span class="font-mono">${esc(l.tail)}</span>`;
   const type = l.aircraftType ? ` · ${esc(l.aircraftType)}` : "";
+  const word = doubtWord(l.doubt);
+  const doubt = word ? ` · ${word}` : "";
   const bar = meterHtml(airShare(l, at), { color: ACCENT, size: "xs", className: "my-1.5" });
-  return `<li class="border-t border-subtle py-3 first:border-t-0"><div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5"><span class="font-mono text-primary">${flight} <span class="whitespace-nowrap text-secondary">${esc(l.origin)} → ${esc(l.destination)}</span></span> <span class="text-xs text-muted tabular-nums">due ${esc(due)}</span></div> ${bar} <div class="flex flex-wrap justify-between gap-x-3 text-xs text-muted"><span>${plane}${type}</span> <span class="tabular-nums">left ${esc(left)}</span></div></li> `;
+  return `<li class="border-t border-subtle py-3 first:border-t-0"><div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5"><span class="font-mono text-primary">${flight} <span class="whitespace-nowrap text-secondary">${esc(l.origin)} → ${esc(l.destination)}</span></span> <span class="text-xs text-muted tabular-nums">due ${esc(due)}</span></div> ${bar} <div class="flex flex-wrap justify-between gap-x-3 text-xs text-muted"><span>${plane}${type}${doubt}</span> <span class="tabular-nums">left ${esc(left)}</span></div></li> `;
 }
 
 /** The plane glyph's length in map units at scale 1 (in-the-air.tsx's PLANE). */
@@ -220,7 +228,8 @@ export function airMarks(legs: AirLeg[], at: number, gap: number): AirMark[] {
   return marks;
 }
 
-const legTitle = (l: AirLeg) => `${l.flight} ${l.origin} to ${l.destination}, ${l.tail}`;
+const legTitle = (l: AirLeg) =>
+  `${l.flight} ${l.origin} to ${l.destination}, ${l.tail}${doubtClause(l.doubt)}`;
 
 /** One mark at one glyph size. A single plane points along its curve and,
  * on wider screens, clicks through to its flight; on phones the planes sit

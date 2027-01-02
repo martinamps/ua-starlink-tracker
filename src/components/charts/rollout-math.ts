@@ -8,11 +8,13 @@ import { MONTH_MS, inLastMonth, monthsToDeadline } from "../../utils/deadline";
 import {
   type InstallRateStats,
   MIN_PROJECTED_PACE,
+  PACE_ERROR,
+  type ProjectedMonths,
   type TargetProjection,
   openMonth,
 } from "../../utils/install-rate";
 import { byDay } from "../target-words";
-import { fmt, monthYear } from "../ui/format";
+import { fmt, monthYear, probLabel } from "../ui/format";
 
 const DAY_MS = 86_400_000;
 
@@ -110,6 +112,20 @@ export function measuredPaceText(stats: InstallRateStats): string | null {
   return `the ${span ? `${span} ` : ""}pace of about ${fmt(stats.paceMonthly)} a month`;
 }
 
+/** When the pace reaches a target, said one way on every page: "between Sep
+ * 2027 and Jul 2028". */
+export function projectedWords({ from, to }: ProjectedMonths): string {
+  if (to === null) return `in ${monthYear(from)} at the earliest`;
+  return from === to ? `in ${monthYear(from)}` : `between ${monthYear(from)} and ${monthYear(to)}`;
+}
+
+/** The condition on projectedWords: "if installs run within 35% of the …
+ * pace of about 68 a month". Null when there is no pace. */
+export function paceCondition(stats: InstallRateStats): string | null {
+  const pace = measuredPaceText(stats);
+  return pace && `if installs run within ${probLabel(PACE_ERROR)} of ${pace}`;
+}
+
 export type Point = [ms: number, value: number];
 
 export interface Series {
@@ -180,6 +196,8 @@ export interface ChartModel {
   pace: number | null;
   /** The pace in words, with its window; null when no pace is drawn. */
   paceText: string | null;
+  /** What the months of the targets rest on (paceCondition). */
+  condition: string | null;
   targets: ChartTarget[];
   /** The airline's own chart count (stats.chartCount), drawn at now: the
    * count the targets are measured on, so the pace is carried from it and
@@ -270,6 +288,7 @@ export function chartModel(
     series,
     pace,
     paceText: pace !== null ? measuredPaceText(stats) : null,
+    condition: pace !== null ? paceCondition(stats) : null,
     targets,
     chartNow,
     projection,
@@ -474,7 +493,7 @@ export function lateListingSentence(d: { day: string; installs: number }): strin
 }
 
 /** The chart's spoken summary: the line, any import, and each target with the
- * month the measured pace would reach it, said as a condition. */
+ * months the measured pace would reach it in, said as a condition. */
 export function chartDescription(
   model: ChartModel,
   airlineName: string,
@@ -482,7 +501,7 @@ export function chartDescription(
    * own: what it counts, and its two parts (programmePartsText). */
   combined?: { noun: string; parts: string } | null
 ): string {
-  const { series, paceText, targets, chartNow } = model;
+  const { series, paceText, condition, targets, chartNow } = model;
   const [nowMs, nowValue] = series.now;
   // By the date, not by whether we hold a count for it: a programme count
   // (Alaska's) has none, and its passed target was still read out as "201
@@ -493,8 +512,8 @@ export function chartDescription(
   // target whose day is over.
   const conditional = [
     ...passed.flatMap(({ p }) =>
-      p.remaining > 0 && p.projectedMonth && paceText !== null
-        ? [`${fmt(p.targetCount)} reached around ${monthYear(p.projectedMonth)}.`]
+      p.remaining > 0 && p.projectedMonths && condition !== null
+        ? [`${fmt(p.targetCount)} reached ${projectedWords(p.projectedMonths)}.`]
         : []
     ),
     ...open.map(
@@ -502,8 +521,8 @@ export function chartDescription(
         `${fmt(p.targetCount)} ${byDay(p.target, formatFactDate(p.target.deadline), "targeted by")}${
           p.verdict === "reached"
             ? ", reached"
-            : p.projectedMonth && paceText !== null
-              ? `, reached around ${monthYear(p.projectedMonth)}`
+            : p.projectedMonths && condition !== null
+              ? `, reached ${projectedWords(p.projectedMonths)}`
               : ""
         }.`
     ),
@@ -540,8 +559,8 @@ export function chartDescription(
           : ""
       }.`;
     }),
-    paceText !== null && (conditional.length > 0 || targets.length === 0)
-      ? `If ${paceText} holds:`
+    condition !== null && (conditional.length > 0 || targets.length === 0)
+      ? `${condition.replace(/^i/, "I")}:`
       : "",
     ...conditional,
   ]

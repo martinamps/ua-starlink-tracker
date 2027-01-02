@@ -18,7 +18,6 @@ import {
   ensureAirlinePrefix,
 } from "../airlines/flight-number";
 import type { AirlineConfig, SiteConfig } from "../airlines/registry";
-import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
 import {
   type AnsweredLeg,
   type CancelledLeg,
@@ -30,6 +29,7 @@ import {
   ambiguousLeg,
   answersOtherLeg,
   basisSentence,
+  cancelledLegsNote,
   cancelledLegsOn,
   cancelledText,
   countNoteSentence,
@@ -53,19 +53,27 @@ import {
 } from "../api/check-flight-core";
 import { resolveTailVerdict } from "../api/flight-verdict";
 import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
-import { type DayLeg, uncoveredInOrder } from "../client/flight-answer";
-import { unseenLead, unseenRule } from "../components/check-flight/unseen";
-import { monthDay } from "../components/ui/format";
+import { legOddsOn, pricedLegs, withRowOdds } from "../api/leg-odds";
+import { listOnlyTailOf, listedDoubtOf } from "../api/listed-doubt";
+import { oddsRest } from "../api/odds-rest";
+import { type DayLeg, legOddsRows, oddsBasis, uncoveredInOrder } from "../client/flight-answer";
+import {
+  oddsIfRight,
+  unseenLead,
+  unseenRouteLead,
+  unseenRouteRest,
+  unseenRule,
+} from "../components/check-flight/unseen";
+import { flightLabel, lowerFirst, monthDay } from "../components/ui/format";
 import {
   type AssignmentLogRow,
   FLOWN_RETENTION_DAYS,
-  type SameDayAlternative,
   departureLocalDate,
 } from "../database/assignment-log";
 import { hasLeft } from "../database/left-departures";
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
-import { unassignedAnswer } from "../outlook/unassigned-odds";
+import { unassignedAnswer, unassignedNote } from "../outlook/unassigned-odds";
 import { isPartnerAnswer } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import {
@@ -76,6 +84,8 @@ import {
 } from "../utils/airport-tz";
 import {
   type EntryLeg,
+  type LegsForecast,
+  type ListedAlternative,
   type WatchIcsInput,
   type WatchVerdict,
   buildFlownWatchIcs,
@@ -293,12 +303,13 @@ export function watchVerdictFrom(
     };
   }
   if (s.probability !== null && s.observations !== null) {
-    const said = saidOfNumber(verdict.normalized, s);
+    const said = saidOfRoute(verdict, s.probability) ?? saidOfNumber(verdict.normalized, s);
     return {
       verdict: {
         state: "prediction",
         probability: s.probability,
         observations: s.observations,
+        planned: verdict.kind === "prediction" ? verdict.pred.n_planned : undefined,
         ...(said ? { said } : {}),
         ...(verdict.kind === "prediction" && verdict.partnerNote
           ? { partnerNote: verdict.partnerNote }
@@ -313,11 +324,24 @@ export function watchVerdictFrom(
   return { verdict: NONE, leg };
 }
 
+type SaidInstead = Extract<WatchVerdict, { state: "prediction" }>["said"];
+
+/** What the flight page says of a route the number hasn't been seen on for a while. */
+function saidOfRoute(
+  { normalized: fn, leg, window }: VerdictWithWindow,
+  probability: number
+): SaidInstead {
+  const gone = leg?.unseenRoute;
+  if (!gone) return undefined;
+  const now = unixNow();
+  return {
+    title: `not seen since ${monthDay(gone.lastSeen, now)}`,
+    line: `${unseenRouteLead(fn, gone, now)}. ${unseenRouteRest(gone, oddsIfRight(window.daysOut, probability))}`,
+  };
+}
+
 /** What the number alone answers, in the flight page's words, where that is no odds. */
-function saidOfNumber(
-  fn: string,
-  s: VerdictSummary
-): Extract<WatchVerdict, { state: "prediction" }>["said"] {
+function saidOfNumber(fn: string, s: VerdictSummary): SaidInstead {
   if (s.unseen) {
     const { lastSeen } = s.unseen;
     const now = unixNow();
@@ -342,10 +366,11 @@ const NONE: WatchVerdict = { state: "none", message: null };
  * the field"; [] means "we looked and found none".
  */
 export function sameDayAlternativesFor(
+  cfg: AirlineConfig,
   reader: ScopedReader,
   verdict: VerdictWithWindow,
   date: string
-): SameDayAlternative[] | null {
+): ListedAlternative[] | null {
   if (verdict.kind !== "scheduled_no" && verdict.kind !== "fr24_no") return null;
   const { daysOut } = verdict.window;
   if (daysOut < -1 || daysOut > ALTERNATIVES_MAX_DAYS_OUT) return null;
@@ -362,13 +387,16 @@ export function sameDayAlternativesFor(
           at: verdict.segments[0].departure_time,
         };
   if (!leg.origin || !leg.destination) return [];
-  return reader.getSameDayStarlinkAlternatives({
-    origin: leg.origin,
-    destination: leg.destination,
-    dateLocal: date,
-    aroundUnix: leg.at,
-    exclude: [verdict.normalized],
-  });
+  const doubtOf = listedDoubtOf(cfg, reader, unixNow());
+  return reader
+    .getSameDayStarlinkAlternatives({
+      origin: leg.origin,
+      destination: leg.destination,
+      dateLocal: date,
+      aroundUnix: leg.at,
+      exclude: [verdict.normalized],
+    })
+    .map(({ last_updated, ...a }) => ({ ...a, ...doubtOf({ ...a, last_updated }) }));
 }
 
 /** What a yes rests on, for an airline whose yes says it (withBasis). */
@@ -380,11 +408,12 @@ function yesBasisWords(verdict: VerdictWithWindow): { typed?: string; likely?: t
 
 /** Spread into a check-flight response body; adds nothing unless populated. */
 export function sameDayAlternativesField(
+  cfg: AirlineConfig,
   reader: ScopedReader,
   verdict: VerdictWithWindow,
   date: string
-): { sameDayAlternatives?: SameDayAlternative[] } {
-  const alternatives = sameDayAlternativesFor(reader, verdict, date);
+): { sameDayAlternatives?: ListedAlternative[] } {
+  const alternatives = sameDayAlternativesFor(cfg, reader, verdict, date);
   return alternatives === null ? {} : { sameDayAlternatives: alternatives };
 }
 
@@ -419,15 +448,9 @@ function withListedOnly(
   reader: ScopedReader,
   rows: AssignmentLogRow[]
 ): AssignmentLogRow[] {
-  if (!aircraftOnlySite(cfg)) return rows;
-  const unfinished = reader.getUnfinishedTypes();
-  const { getFleetEntryByTail, getStarlinkPlaneByTail } = reader.assignedTails;
-  const typeOf = (tail: string) =>
-    getFleetEntryByTail(tail)?.aircraft_type ?? getStarlinkPlaneByTail(tail)?.Aircraft;
+  const listOnly = listOnlyTailOf(cfg, reader);
   return rows.map((r) =>
-    r.starlink === 1 && yesBasis(cfg, [typeOf(r.tail_number)], unfinished)?.by === "list"
-      ? { ...r, starlink_listed: true as const }
-      : r
+    r.starlink === 1 && listOnly(r.tail_number) ? { ...r, starlink_listed: true as const } : r
   );
 }
 
@@ -596,6 +619,39 @@ function requeueNamedTails(
   }
 }
 
+/**
+ * The odds leg by leg, on a number whose page gives them so: the same rows, in
+ * place of a figure that is true of none of its legs. Undefined where the page
+ * gives the one figure.
+ */
+async function legsForecast(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  { normalized: fn, pred, unassigned }: Extract<FlightVerdict, { kind: "prediction" }>,
+  date: string,
+  cancelled: readonly CancelledLeg[],
+  now: number,
+  rest: string | null
+): Promise<LegsForecast | undefined> {
+  if (!cfg.flightHistoryModel || pred.n_observations === 0) return undefined;
+  const legs = await pricedLegs(reader, fn, now, (l) => legOddsOn(cfg, reader, date, fn, l, now));
+  const rows = legOddsRows(pred.probability, legs, cancelled);
+  if (!rows) return undefined;
+  return {
+    rows: rows.map((row, i) => {
+      const { probability, n_observations } = legs[i];
+      const odds = row.note === "chance" && probability !== null;
+      return {
+        ...row,
+        brief: odds ? flightLabel(probability, n_observations) : lowerFirst(row.word),
+      };
+    }),
+    basis: unassigned
+      ? unassignedNote(unassigned, cfg.shortName)
+      : (rest ?? oddsBasis(pred.n_observations, pred.n_planned ?? 0, fn, true)),
+  };
+}
+
 /** The legs a yes or no holds a plane for; none for any other answer. */
 function answeredLegs(verdict: FlightVerdict): AnsweredLeg[] {
   switch (verdict.kind) {
@@ -739,7 +795,15 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
           tail: l.tail_number,
           aircraft: l.aircraft_type,
         })),
-        others: beside,
+        others: await withRowOdds(
+          cfg,
+          ctx.reader,
+          parsed.date,
+          verdict.normalized,
+          beside,
+          verdict.day ?? [],
+          now
+        ),
       };
     }
   }
@@ -754,6 +818,12 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
       : null;
   const unsure = ahead?.unsure ? ahead.note : undefined;
   const oldRead = !unsure && ahead?.oldRead ? { oldRead: ahead.note } : {};
+  const rest = verdict.kind === "prediction" ? oddsRest(cfg, ctx.reader, verdict.pred, now) : null;
+  // Asked for no leg, as the page draws them; the entry of one leg has its own.
+  const byLeg =
+    !asked.leg && verdict.kind === "prediction"
+      ? await legsForecast(cfg, ctx.reader, verdict, parsed.date, dayCancelled, now, rest)
+      : undefined;
   const watch: WatchVerdict =
     seen.state === "yes"
       ? {
@@ -766,25 +836,29 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
             ? { probably: { why: countNoteSentence(verdict, cfg) } }
             : {}),
         }
-      : seen.state === "prediction" &&
-          seen.probability !== null &&
-          verdict.kind === "prediction" &&
-          verdict.unassigned
-        ? {
-            ...seen,
-            lowered: unassignedAnswer(
-              seen.probability,
-              verdict.normalized,
-              verdict.unassigned,
-              cfg.shortName
-            ),
-          }
-        : seen.state === "no" && !seen.unconfirmed
-          ? { ...seen, ...(unsure ? { soFar: unsure } : {}), ...oldRead }
-          : seen;
+      : seen.state === "prediction" && byLeg
+        ? { ...seen, legs: byLeg }
+        : seen.state === "prediction" &&
+            seen.probability !== null &&
+            verdict.kind === "prediction" &&
+            verdict.unassigned
+          ? {
+              ...seen,
+              lowered: unassignedAnswer(
+                seen.probability,
+                verdict.normalized,
+                verdict.unassigned,
+                cfg.shortName
+              ),
+            }
+          : seen.state === "no" && !seen.unconfirmed
+            ? { ...seen, ...(unsure ? { soFar: unsure } : {}), ...oldRead }
+            : seen.state === "prediction" && rest
+              ? { ...seen, rest }
+              : seen;
   const alternatives = answersOtherLeg(answer.leg)
     ? []
-    : (sameDayAlternativesFor(ctx.reader, verdict, parsed.date) ?? []);
+    : (sameDayAlternativesFor(cfg, ctx.reader, verdict, parsed.date) ?? []);
 
   metrics.increment(COUNTERS.WATCH_FEED_FETCH, {
     airline: normalizeAirlineTag(cfg.code),
@@ -800,7 +874,8 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
     history,
     alternatives,
     leg: entryLeg(asked, answer.leg?.answered, whole, dayLog),
-    legNote: legNote(answer),
+    // The leg's own sentence says whose odds the entry gives: here `said` does.
+    legNote: verdict.leg?.unseenRoute ? cancelledLegsNote(verdict) : legNote(answer),
     cancellation: ctx.reader.getCancellationChanges(
       buildAirlineFlightNumberVariants(cfg, parsed.fn),
       parsed.date

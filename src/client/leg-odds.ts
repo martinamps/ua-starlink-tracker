@@ -19,6 +19,8 @@ export interface LegOdds {
   /** The leg's usual odds, where `probability` is lowered because no Starlink
    * plane is down to fly it. */
   usual?: number;
+  /** For a route the number has just got: how few flights the odds rest on. */
+  fewNote?: string;
 }
 
 /** City names by airport code; a code with no name on record prints as itself. */

@@ -1,5 +1,5 @@
 import type React from "react";
-import { AHEAD_SHARES, aheadFigures } from "../airlines/ahead-shares";
+import { AHEAD_SHARES, aheadFigures, alaskaAheadFigure } from "../airlines/ahead-shares";
 import { type SiteConfig, lastUpdatedOwner, siteAirline } from "../airlines/registry";
 import { OPENAPI_PATH } from "../api/openapi";
 import { REPORTED_MAX_AGE_DAYS } from "../database/database";
@@ -7,11 +7,13 @@ import { listingsCheckedSentence } from "../database/listing-note";
 import type { ListingHold } from "../database/listing-rule";
 import { shopExitLinesPhrase, shopExitRecordsPhrase } from "../database/shop-exit";
 import {
+  SHOP_EXIT_LONGEST_SECS,
   SHOP_EXIT_RECORD,
   type TailEvidenceInput,
   isEquipped,
   tailEvidence,
 } from "../database/sql/equipped";
+import { DAY_SEC } from "../database/sql/windows";
 import { ADSB_SWEEP_INTERVAL_MS } from "../scripts/adsb-sweep";
 import { ALASKA_TRACKER_INTERVAL_MS } from "../scripts/alaska-tracker";
 import {
@@ -27,7 +29,7 @@ import {
 } from "./check-flight/flight-score";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section, independenceSentence } from "./layout";
-import { capitalize, longDate } from "./ui/format";
+import { capitalize, fmt, longDate } from "./ui/format";
 
 interface MethodologyPageProps {
   site: SiteConfig;
@@ -106,7 +108,7 @@ const SOURCES: Record<string, DataSource[]> = {
       name: "Flightradar24 fleet and schedules",
       cadence: "fleet daily, schedules continuously",
       detail:
-        "The fleet list gives us the total and each aircraft's type. Schedules tell us which aircraft flies which flight, and when a listed aircraft leaves a Starlink installation line on a ferry flight. When our check of United's site finds another aircraft on a flight, we show that aircraft on it until Flightradar24 next says otherwise.",
+        "The fleet list gives us most aircraft and their types. An aircraft counts in our total when two of three sources place it with United: this list, the spreadsheet above, and the flights we have seen it fly. One found with Starlink always counts. Schedules tell us which aircraft flies which flight, and when a listed aircraft leaves a Starlink installation line on a ferry flight. When our check of United's site finds another aircraft on a flight, we show that aircraft on it until Flightradar24 next says otherwise.",
     },
     {
       // The sweep covers United only. Its sightings feed the shadow check of
@@ -248,7 +250,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
     // sql/equipped.ts, evidence 7: it outranks a settled reading of another
     // system, so the case carries one, and the five days are its own end.
     when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where nearly every such departure we had checked by ${longDate(SHOP_EXIT_RECORD.to)} turned out to have Starlink (${shopExitRecordsPhrase()}), within three days of the listing, or while the spreadsheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })})`,
-    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where nearly every such departure checked by ${longDate(SHOP_EXIT_RECORD.to)} turned out to have Starlink (${shopExitRecordsPhrase()}), within three days of the listing, or while the sheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })}), for five days from that flight`,
+    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where nearly every such departure checked by ${longDate(SHOP_EXIT_RECORD.to)} turned out to have Starlink (${shopExitRecordsPhrase()}), within three days of the listing, or while the sheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })}), for five days from that flight, not counting the time when neither the sheet nor united.com can be read`,
     evidence: {
       listed: { verified_wifi: "Thales" },
       fleet: { starlink_status: "negative" },
@@ -256,7 +258,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
     },
     until: "our checks read Starlink on it",
     shown: NOT_CONFIRMED,
-    ends: "for five days from that flight, even while our checks still read another Wi-Fi system. After those five days it stays only where one of the other cases here counts it. If it comes out then, and our checks had not read Starlink on it at all, its pages say the count was taken back. A ferry that a later lookup, made before it was due, no longer lists ends the count at once",
+    ends: `for five days from that flight, even while our checks still read another Wi-Fi system. After those five days it stays only where one of the other cases here counts it. If it comes out then, and our checks had not read Starlink on it at all, its pages say the count was taken back. While neither the spreadsheet nor united.com can be read, those five days stand still, but no such count lasts more than ${SHOP_EXIT_LONGEST_SECS / DAY_SEC} days from the flight. A ferry that a later lookup, made before it was due, no longer lists ends the count at once`,
   },
 ];
 
@@ -290,7 +292,7 @@ export function reportedCasesReadme(cases: readonly ReportedCase[] = UA_REPORTED
  * the sheet's fit note and our ferry sighting count a jet the sheet does not
  * list yet, through the shop-exit count alone (sql/equipped.ts, evidence 7).
  */
-export const UA_FIT_LINE_SENTENCE = `An aircraft the spreadsheet does not list yet is in our count too, shown as "Probably", when the spreadsheet's own note has it being fitted with Starlink at one of these lines (${shopExitLinesPhrase({ fitNote: true })}) and our own flight data shows it leaving that same line on a ferry flight. It stays in for five days from that flight at most: once the spreadsheet lists it, the cases above apply, and once our checks settle on Starlink for it, it is verified. It comes out at once if the spreadsheet drops its note or our checks read another Wi-Fi system on it.`;
+export const UA_FIT_LINE_SENTENCE = `An aircraft the spreadsheet does not list yet is in our count too, shown as "Probably", when the spreadsheet's own note has it being fitted with Starlink at one of these lines (${shopExitLinesPhrase({ fitNote: true })}) and our own flight data shows it leaving that same line on a ferry flight. It stays in for five days from that flight at most, not counting the time when neither the spreadsheet nor united.com can be read: once the spreadsheet lists it, the cases above apply, and once our checks settle on Starlink for it, it is verified. It comes out at once if the spreadsheet drops its note or our checks read another Wi-Fi system on it.`;
 
 /**
  * United's "Verified" sentence. "Settled" is the tier rule's word
@@ -356,17 +358,32 @@ export const UA_FLIGHT_SCORE_PASSAGE = [
   "Both readings are United's site, not what passengers got on board.",
 ].join(" ");
 
+/** The same for Alaska's one type, whose count is small enough to say so. */
+function alaskaAheadPassage(nowSec: number): string[] {
+  const f = alaskaAheadFigure(nowSec);
+  if (!f?.near || !f.far) return [];
+  const times = ([lasted, scored]: readonly [number, number]) =>
+    `${fmt(lasted)} of ${fmt(scored)} times`;
+  return [
+    `Alaska often swaps the ${f.name}s we list with Starlink for planes without it. So for a flight planned on one ${f.from} hours or more ahead, the page says that a Starlink plane is planned, and that ${f.words} such flights left with Starlink. Closer to departure it says "Likely yes".`,
+    `We measured this from ${f.dates}, by comparing the plane we had named with the plane that left. ${f.from} hours or more ahead, the flight left with Starlink ${times(f.far)}; closer in, ${times(f.near)}. It counts if the plane that left was on our Starlink list, even if it wasn't the one planned. These are ${fmt(f.planes)} planes over a holiday week, so the true share could be anywhere from 5 to 7 in 10.`,
+    `We quote these figures for ${f.maxAgeDays} days after the last day they cover.`,
+  ];
+}
+
 /** What stands behind a flight page's "75% left with it": which days, how it
  * was counted, and which figure is an estimate. Each side goes with its figure
  * once that is too old to quote; none left, no passage. */
-export function aheadPassage(nowSec: number): string[] {
+export function aheadPassage(airline: string, nowSec: number): string[] {
+  if (airline === "AS") return alaskaAheadPassage(nowSec);
+  if (airline !== AHEAD_SHARES.airline) return [];
   const { yes, no, turning, noHours, maxAgeDays } = aheadFigures(nowSec);
   const types = `${turning.slice(0, -1).join(", ")} or ${turning[turning.length - 1]}`;
   const said = [
     yes &&
       `For a flight planned on a plane with Starlink 12 hours or more ahead, the page says how many such flights, on that type of plane, left with Starlink. We measured this from ${yes}: once a day we noted the planes on the schedule, and public ADS-B data then showed which plane left. A flight counts if that plane was on our Starlink list, even if it wasn't the one planned.`,
     no &&
-      `For a ${types} planned without Starlink, ${noHours.from} to ${noHours.to} hours ahead, the page says how many leave with it after all. This is an estimate: the middle one of three counts from the schedule and the flights of ${no}.`,
+      `For a flight planned ${noHours.from} to ${noHours.to} hours ahead on a ${types} without Starlink, the page says how many such flights, on that type of plane, leave with Starlink after all. This is an estimate: the middle one of three counts from the schedule and the flights of ${no}.`,
   ].filter((s): s is string => !!s);
   return said.length > 0
     ? [...said, `We quote these figures for ${maxAgeDays} days after the last day they cover.`]
@@ -405,7 +422,7 @@ export default function MethodologyPage({
       ? "We last read the community spreadsheet on"
       : "We last pulled the fleet list on";
   const listingsRight = listingsCheckedSentence(Math.floor(Date.now() / 1000));
-  const ahead = aheadPassage(Math.floor(Date.now() / 1000));
+  const ahead = aheadPassage(cfg.code, Math.floor(Date.now() / 1000));
   const partners = cfg.programmePartners?.partners.map((p) => p.label).join(" and ");
 
   return (
@@ -483,7 +500,7 @@ export default function MethodologyPage({
         </Section>
       )}
 
-      {cfg.code === AHEAD_SHARES.airline && ahead.length > 0 && (
+      {ahead.length > 0 && (
         <Section title="How often a planned plane changes" id="planned-planes">
           <Prose>
             {ahead.map((said) => (
@@ -520,7 +537,9 @@ export default function MethodologyPage({
             <li>We track aircraft, not connection quality or outages on a given flight.</li>
             <li>
               Where we give an install date, it is the day the aircraft joined our list, which can
-              be well after the work was done.
+              be before or after the day its antenna went on.
+              {cfg.verifierBackend === "united" &&
+                " An aircraft that now enters our count more than three days after it was listed, or in a later year, is dated by the day it enters."}
             </li>
           </ul>
         </Prose>

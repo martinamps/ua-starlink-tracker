@@ -18,7 +18,8 @@ interface MemoOptions {
  * A synchronous value memo. A key recomputes once its entry is `ttlSec` old.
  * `warm` recomputes a key that is missing or will expire within `withinSec`,
  * so a timer can pay for the rebuild before a request finds the entry
- * expired; it says whether it did.
+ * expired; it says whether it did. `due` asks the same and recomputes nothing,
+ * for a rebuild done in steps and handed to `warm` once it is whole.
  */
 export function memo<T>(opts: MemoOptions) {
   const entries = new Map<string, { value: T; at: number }>();
@@ -35,13 +36,16 @@ export function memo<T>(opts: MemoOptions) {
     put(key, value, nowSec);
     return value;
   };
-  const warm = (key: string, compute: () => T, withinSec: number, nowSec = unixNow()): boolean => {
+  const due = (key: string, withinSec: number, nowSec = unixNow()): boolean => {
     const hit = entries.get(key);
-    if (hit && nowSec - hit.at < opts.ttlSec - withinSec) return false;
+    return !hit || nowSec - hit.at >= opts.ttlSec - withinSec;
+  };
+  const warm = (key: string, compute: () => T, withinSec: number, nowSec = unixNow()): boolean => {
+    if (!due(key, withinSec, nowSec)) return false;
     put(key, compute(), nowSec);
     return true;
   };
-  return Object.assign(read, { warm });
+  return Object.assign(read, { warm, due });
 }
 
 /**

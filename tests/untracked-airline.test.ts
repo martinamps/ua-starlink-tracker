@@ -89,6 +89,15 @@ describe("untrackedAirlineInfo", () => {
     }
   });
 
+  // A flight number alone doesn't say which type flies it. Reading a type page
+  // again after the help page would put that page first.
+  test("a WestJet flight is never answered with the page of one aircraft type", () => {
+    const TYPE_PAGE = "https://www.westjet.com/en-ca/aircraft/";
+    const westjet = AIRLINE_FACTS.find((e) => e.slug === "westjet");
+    expect(westjet?.facts.some((f) => f.source.url.startsWith(TYPE_PAGE))).toBe(true);
+    expect(untrackedAirlineInfo("WS12")?.source.url).not.toStartWith(TYPE_PAGE);
+  });
+
   // An answer prints the entry's summary and one fact, so a case in either
   // would reach someone who asked about one flight's Wi-Fi.
   test("an airline's court case is on its own page, and in no answer about a flight", async () => {

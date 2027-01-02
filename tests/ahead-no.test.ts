@@ -92,7 +92,7 @@ async function page(path: string, host = SITES.united.canonicalHost) {
 }
 const dated = (departs: number) => page(`/check-flight/${FN}/${airportLocalDate("LAX", departs)}`);
 const at = (type: string | null, hours: number, now = NOW) =>
-  noAhead([{ aircraft_type: type, departure_time: now + hours * HOUR }], now);
+  noAhead("UA", [{ aircraft_type: type, departure_time: now + hours * HOUR }], now);
 
 describe("what is said of a no ahead", () => {
   test("the four types still being fitted get their estimate, with its dates", () => {
@@ -187,7 +187,7 @@ describe("what is said of a no ahead", () => {
       departure_time: NOW + 30 * HOUR,
     }));
     for (const l of [legs, [...legs].reverse()])
-      expect(noAhead(l, NOW)).toMatchObject({
+      expect(noAhead("UA", l, NOW)).toMatchObject({
         note: expect.stringContaining("a 737-800 without"),
         unsure: true,
       });
@@ -245,7 +245,7 @@ describe("the dated page", () => {
       watchEnabled: false,
       routePlannerEnabled: false,
       tailPages: false,
-      aheadShares: true,
+      aheadShares: "UA",
     } satisfies AnswerContext;
     const body = {
       hasStarlink: false,
@@ -319,7 +319,7 @@ describe("the methodology page", () => {
     expect(text).toContain("How often a planned plane changes");
     expect(text).toContain("We measured this from Dec 13 to Dec 25, 2026:");
     expect(text).toContain(
-      "For a 737 MAX 8, 737 MAX 9, 737-800 or 737-900 planned without Starlink, 12 to 48 hours ahead,"
+      "For a flight planned 12 to 48 hours ahead on a 737 MAX 8, 737 MAX 9, 737-800 or 737-900 without Starlink,"
     );
     expect(text).toContain("the schedule and the flights of Dec 14 to Dec 25, 2026");
     expect(text).toContain("for 60 days after the last day they cover");
@@ -327,7 +327,9 @@ describe("the methodology page", () => {
     expect((await page("/methodology")).text).not.toContain("How often a planned plane changes");
     clock(NOW);
     const alaska = await page("/methodology", SITES.alaska.canonicalHost);
-    expect(alaska.text).not.toContain("How often a planned plane changes");
+    // Alaska's page gives its own yes and nothing of United's, or of a no.
+    expect(alaska.text).toContain("How often a planned plane changes");
+    expect(alaska.text).not.toMatch(/Dec 13 to Dec 25|without Starlink, the page says|737-800/);
   });
 });
 

@@ -1,5 +1,5 @@
 // Speeds others have published, shown where our passengers' own speed
-// checks go until those pass their gates (speed-figure.tsx). Every figure is
+// checks go while those give no figure (speed-figure.tsx). Every figure is
 // credited to whoever published it, with its date and the page we read.
 import {
   type PublishedReading,
@@ -54,8 +54,7 @@ export function PublishedSpeedsNote({
   return (
     <div id="published-speeds" className={className}>
       <p className="text-sm leading-relaxed text-secondary">
-        Our passengers' own speed checks show here once there are enough of them. Until then, these
-        are figures others have published, not our measurements:
+        These are figures others have published, not our measurements:
       </p>
       <ul className="mt-2 space-y-2 text-sm leading-relaxed text-secondary">
         {speeds.map((p) => (

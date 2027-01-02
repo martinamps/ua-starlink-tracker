@@ -430,6 +430,9 @@ export interface AirlineConfig {
    * matching Air France); status is never written from this list. */
   programExclusions?: {
     families: readonly string[];
+    /** Regional operators that fly nothing but these types, by their code in
+     * the government's flight file (database/outside-operators.ts). */
+    operators?: ReadonlyArray<{ iata: string; name: string }>;
     note: string;
     source: string;
     reason?: ProgrammeExclusionReason;
@@ -572,6 +575,7 @@ const AIRLINE_DEFS = {
     verifySite: "united.com",
     programExclusions: {
       families: ["ERJ-145"],
+      operators: [{ iata: "C5", name: "CommutAir" }],
       reason: "not_in_programme",
       note: "Not in the programme",
       // Two trade reports from March 2026, both in the reporter's own words,
@@ -1365,6 +1369,17 @@ export const SUBFLEET_KEY_LIST = [
  * filter for per-flight assignment lookups only. */
 export function withOperatingPartners(codes: readonly AirlineCode[]): readonly AirlineCode[] {
   return [...new Set(codes.flatMap((c) => [c, ...(AIRLINES[c]?.operatingPartners ?? [])]))];
+}
+
+/** The numbers another airline sells this airline's own flights under: with the
+ * HA code retired, Hawaiian's are Alaska's AS800-999 and AS1000-1299. Null for
+ * an airline that sells its own. No other number of the seller's belongs here. */
+export function soldUnder(
+  code: AirlineCode
+): { seller: AirlineConfig; bands: readonly SubfleetDef[] } | null {
+  const seller = Object.values(AIRLINES).find((a) => a.operatingPartners?.includes(code));
+  const bands = seller?.subfleets.filter((sf) => sf.flownBy === code || sf.routeScoped) ?? [];
+  return seller && bands.length > 0 ? { seller, bands } : null;
 }
 
 // ── Canonical type→Starlink program state ────────────────────────────────────

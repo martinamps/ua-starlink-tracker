@@ -16,6 +16,7 @@ import {
   programmeHeadlineWithChart,
   storedMainlineEvidence,
 } from "../src/database/airline-count";
+import { logFlightAssignments } from "../src/database/assignment-log";
 import { CHART_MAX_HEADLINE_AGE_DAYS, utcDay } from "../src/database/chart-bounds";
 import { refreshFleetMeta } from "../src/database/database";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
@@ -492,7 +493,8 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
 
   // Alaska's chart has no row for its 737-700s, so "none is connected yet" isn't
   // its word on them: the line gives ours, that we know of none, and the reason.
-  const LEFT_OUT = /We know of no 737-700 with Starlink; Alaska's chart leaves that type out\./;
+  const LEFT_OUT =
+    /We know of no Alaska 737-700 with Starlink; Alaska's chart leaves that type out\./;
 
   test("the 737-700, which the chart leaves out, is said to be unknown to us, on every surface", async () => {
     const db = await fleet([12, 4, 0, 0, 0]);
@@ -503,7 +505,7 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
     }
     name(db, "N300AS", "Boeing 737-700");
     for (const [where, text] of Object.entries(await surfaces(db)))
-      expect(text, where).not.toMatch(/We know of no 737-700/);
+      expect(text, where).not.toMatch(/We know of no Alaska 737-700/);
   });
 
   test("a chart past its headline age says nothing of any type", async () => {
@@ -533,5 +535,49 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
         () => AIRLINES.AS.rollout.phaseNote
       )
     ).toContain(TYPED);
+  });
+});
+
+describe("a route page with no likely nonstop", () => {
+  const typeLine = async (types: string[]) => {
+    const db = await seeded();
+    const now = Math.floor(LOADED_MS / 1000);
+    types.forEach((tail, i) => {
+      for (let d = 1; d <= 6; d++) {
+        logFlightAssignments(
+          db,
+          "AS",
+          tail,
+          [
+            {
+              flight_number: `AS${340 + i}`,
+              departure_airport: "ATL",
+              arrival_airport: "SEA",
+              departure_time: now - d * 86400 + i * 3600,
+              arrival_time: now - d * 86400 + (i + 5) * 3600,
+            },
+          ],
+          now
+        );
+      }
+    });
+    const res = await createApp(db).dispatch(
+      new Request(`https://${AS_HOST}/route-planner/ATL/SEA`, {
+        headers: { Host: AS_HOST, Accept: "text/html" },
+      })
+    );
+    const html = (await res.text()).replace(/<!-- -->/g, "").replace(/<[^>]+>/g, "");
+    expect(html.includes("seen in the past week")).toBe(true);
+    return html.match(/(This nonstop flies|These nonstops fly) the [^.]*\./)?.[0];
+  };
+
+  test("counts the types behind it where we count each one", async () => {
+    expect(await typeLine(["N500AS"])).toBe(
+      "This nonstop flies the 737-800 (0 of 2 have Starlink)."
+    );
+  });
+
+  test("names no type where the chart alone counts another's", async () => {
+    expect(await typeLine(["N500AS", "N900AS"])).toBeUndefined();
   });
 });

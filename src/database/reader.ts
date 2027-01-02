@@ -30,7 +30,9 @@ import type {
   RecentInstall,
   ReportedInstall,
   RouteSchedule,
+  UnconfirmedListing,
 } from "../types";
+import type { ClosedYear } from "../utils/closed-years";
 import type { DayCount } from "../utils/day-counts";
 import { lruCache, memo } from "../utils/ttl-cache";
 import type { YearClose, YearPlane } from "../utils/year-account";
@@ -70,7 +72,7 @@ import {
   type LoggedLeaving,
   type ResolvedLeg,
   type ReturnedDeparture,
-  type SameDayAlternative,
+  type SameDayAlternativeRow,
   type SameDayAlternativesQuery,
   type SightedAircraft,
   getAssignmentHistory,
@@ -164,7 +166,6 @@ import {
   getFlightRoutePairs,
   getHubStats,
   getInstallDayCounts,
-  getInstallsBetween,
   getLastUpdated,
   getLikelyShopExits,
   getListedNotCounted,
@@ -237,16 +238,20 @@ import {
   listingTimes,
   routeOutlookFor,
 } from "./outlook";
+import { type OutsideOperator, getOutsideOperators } from "./outside-operators";
 import type { ProgrammeHeadline } from "./roster";
 import {
   type KeptFlightLeg,
+  type PastLeg,
   type RouteFlightLeg,
   getAllFlightLegs,
+  getFlightLegsOn,
   getFlownRouteNumbers,
   getKeptFlightLegs,
-  getPastFlightLeg,
+  getPastFlightLegs,
   getRouteFlightLegs,
   getStarlinkPairDates,
+  getSupersededFutureLegs,
 } from "./route-flights";
 import { getRouteFlightLastSeen } from "./route-history";
 import { getOldScheduleRead, todayHasGap } from "./schedule-age";
@@ -258,6 +263,7 @@ import {
   type TailFlight,
   type TailIndexEntry,
   type TailRecord,
+  getAwaitingVerification,
   getLastAttempts,
   getLastCheckTimes,
   getListedCheckFlightStates,
@@ -270,7 +276,14 @@ import {
   resolveTail,
 } from "./tails";
 import { untilWrite } from "./until-write";
-import { getYearClose, yearPlanes } from "./year-close";
+import {
+  type MonthListings,
+  closedYears,
+  dailyInstalls,
+  getYearClose,
+  monthListings,
+  yearPlanes,
+} from "./year-close";
 
 export type { Database };
 
@@ -325,22 +338,26 @@ export interface ScopedReader {
   getRecentInstalls(limit?: number, perAirlineCap?: number, settlesFrom?: number): RecentInstall[];
   /** getRecentInstalls' rows counted per airline and found day (install-days.ts). */
   getInstallDayCounts(): InstallDayCount[];
-  /** The install log's rows dated fromDay..toDay (YYYY-MM-DD, inclusive), oldest first. */
-  getInstallsBetween(fromDay: string, toDay: string): RecentInstall[];
+  /** What a month's account (YYYY-MM) is read from: a closed year's own copy, or today's list. */
+  getMonthListings(month: string): MonthListings;
+  /** The years that are over and read from their copy, oldest first (utils/closed-years.ts). */
+  getClosedYears(): ClosedYear[];
   /** Sheet listings our check has not confirmed; disjoint from getRecentInstalls. */
   getReportedInstalls(limit?: number): ReportedInstall[];
   /** Every sheet-listed tail no count includes, with its reason; no log window. */
   getListedNotCounted(): ReportedInstall[];
-  /** The sheet's listing of `tail` where the plane's own page says "Not
-   * confirmed", as a flight assigned it then does; else null. */
-  getUnconfirmedListing(tail: string, now?: number): ReportedInstall | null;
+  /** What the sheets say of `tail` where the plane's own page says "Not
+   * confirmed" or "Not verified yet"; a flight assigned it then says "Not
+   * confirmed". Else null. */
+  getUnconfirmedListing(tail: string, now?: number): UnconfirmedListing | null;
   /** getListedNotCounted for /newly-equipped: the planes on their first day first. */
   getReportedPanel(): ReportedInstall[];
   /** United planes seen leaving a fit line that no list names yet; never counted. */
   getLikelyShopExits(): LikelyShopExitRow[];
   /** First observed post-install revenue departures for the given tails (sparse). */
   getFirstFlights(tails: readonly string[]): FirstFlight[];
-  /** Organic installs per calendar day (labelled bulk seeds excluded); ascending. */
+  /** Organic installs per calendar day (labelled bulk seeds excluded), ascending;
+   * a closed year's days are its copy's. */
   getDailyInstalls(): { day: string; installs: number }[];
   /** This airline's stored count for each UTC day (equipped_by_day), oldest
    * first; empty on the hub, where no one count is stored. */
@@ -359,6 +376,8 @@ export interface ScopedReader {
   getOddsRoster(): FleetRosterEntry[];
   /** Tails with no type held and no reading of their Wi-Fi: "Not confirmed". */
   getUnreadUntypedTails(): ReadonlySet<string>;
+  /** Numbers that only an operator outside the programme flies; empty on the hub. */
+  getOutsideOperators(): ReadonlyMap<string, OutsideOperator>;
   getTotalCount(): number;
   getLastUpdated(): string;
   /** Raw lastUpdated stamp — null when never stamped. getLastUpdated's now()
@@ -514,7 +533,11 @@ export interface ScopedReader {
   getRouteDepartures(origin: string, destination: string): RouteDepartureRow[];
   /** Marketing numbers on a pair without getRouteSummary's windowed departure
    * counts — what the flight permalinks' sibling links actually need. */
-  getRouteFlightNumbers(origin: string, destination: string): RouteFlightNumbers;
+  getRouteFlightNumbers(
+    origin: string,
+    destination: string,
+    seenSince?: number
+  ): RouteFlightNumbers;
   /** Newest route-cache sighting per marketing number on a pair (unix sec). */
   getRouteFlightLastSeen(origin: string, destination: string): Map<string, number>;
   /** Logged and scheduled departures on a pair under their marketed numbers,
@@ -522,6 +545,9 @@ export interface ScopedReader {
   getRouteFlightLegs(origin: string, destination: string, nowSec: number): RouteFlightLeg[];
   /** Every logged leg of the airline on every pair (the per-leg model's input). */
   getAllFlightLegs(): RouteFlightLeg[];
+  /** The legs from local date `fromDate` on that have left the log's week. */
+  getPastFlightLegs(fromDate: string): PastLeg[];
+  getSupersededFutureLegs(nowSec: number): ReturnType<typeof getSupersededFutureLegs>;
   /** Every leg the log still keeps from local date `fromDate` on,
    * flown_assignments' year included, with when the log first held it (the
    * odds replay's log as of a past ask). */
@@ -534,6 +560,14 @@ export interface ScopedReader {
     destination: string,
     fromDate: string
   ): RouteFlightLeg | null;
+  /** A number's logged departures on a pair, its own week and the kept year
+   * alike, newest first (the odds replay's past legs as of an ask). */
+  getKeptLegsOn(
+    flightNumber: string,
+    origin: string,
+    destination: string,
+    fromDate: string
+  ): KeptFlightLeg[];
   /** Marketed numbers the log's week and the flown record's year hold on a pair, one way round, on two days or more. */
   getFlownRouteNumbers(origin: string, destination: string): string[];
   /** Local dates from `fromDate` on when the airline's own Starlink planes flew
@@ -705,7 +739,7 @@ export interface ScopedReader {
   /** When any stored record last showed the number (unix sec; 0 with no time),
    * null when none ever did; spans operatingPartners. */
   lastFlightNumberRecord(variants: readonly string[], now?: number): number | null;
-  getSameDayStarlinkAlternatives(q: SameDayAlternativesQuery): SameDayAlternative[];
+  getSameDayStarlinkAlternatives(q: SameDayAlternativesQuery): SameDayAlternativeRow[];
   logResolvedAssignments(
     flightNumber: string,
     legs: readonly ResolvedLeg[],
@@ -892,14 +926,17 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getRecentInstalls: (limit, perAirlineCap, settlesFrom) =>
       getRecentInstalls(db, airlines, limit, perAirlineCap, settlesFrom),
     getInstallDayCounts: () => getInstallDayCounts(db, airlines),
-    getInstallsBetween: (fromDay, toDay) => getInstallsBetween(db, airlines, fromDay, toDay),
+    getMonthListings: (month) => monthListings(db, scope, month),
+    getClosedYears: () => (scope === "ALL" ? [] : closedYears(db, scope)),
     getReportedInstalls: (limit) => getReportedInstalls(db, airlines, limit),
     getListedNotCounted: () => getListedNotCounted(db, airlines),
-    getUnconfirmedListing: (tail, now) => getUnconfirmedListing(db, flown, tail, now),
+    getUnconfirmedListing: (tail, now) =>
+      getUnconfirmedListing(db, flown, tail, now) ?? getAwaitingVerification(db, flown, tail, now),
     getReportedPanel: () => getReportedPanel(db, airlines),
     getLikelyShopExits: () => (airlines.length === 1 ? getLikelyShopExits(db, airlines[0]) : []),
     getFirstFlights: (tails) => getFirstFlights(db, tails, airlines),
-    getDailyInstalls: () => getDailyInstalls(db, airlines),
+    getDailyInstalls: () =>
+      scope === "ALL" ? getDailyInstalls(db, airlines) : dailyInstalls(db, scope),
     getDayCounts: () => (scope === "ALL" ? [] : getDayCounts(db, scope)),
     getYearPlanes: () => (scope === "ALL" ? [] : yearPlanes(db, scope)),
     getYearClose: (year) => (scope === "ALL" ? null : getYearClose(db, scope, year)),
@@ -912,6 +949,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       scope === "ALL" ? null : kept("fleetStats", () => getFleetStats(db, scope)),
     getFleetRoster: () => (scope === "ALL" ? [] : getFleetRoster(db, scope)),
     getOddsRoster: () => (scope === "ALL" ? [] : getOddsRoster(db, scope)),
+    getOutsideOperators: () => (scope === "ALL" ? new Map() : getOutsideOperators(db, scope)),
     getUnreadUntypedTails: () =>
       kept("unreadUntypedTails", () => getUnreadUntypedTails(db, airlines)),
     getTotalCount: () =>
@@ -1061,12 +1099,17 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     routeIsRecent: (o, d) => routeIsRecent(db, o, d, soleAirline()),
     getRouteSummary: (o, d) => getRouteSummary(db, o, d, soleAirline()),
     getRouteDepartures: (o, d) => getRouteDepartures(db, soleAirline(), o, d),
-    getRouteFlightNumbers: (o, d) => getRouteFlightNumbers(db, o, d, soleAirline()),
+    getRouteFlightNumbers: (o, d, since) => getRouteFlightNumbers(db, o, d, soleAirline(), since),
     getRouteFlightLastSeen: (o, d) => getRouteFlightLastSeen(db, o, d, soleAirline()),
     getRouteFlightLegs: (o, d, now) => getRouteFlightLegs(db, soleAirline(), o, d, now),
     getAllFlightLegs: () => getAllFlightLegs(db, soleAirline()),
+    getPastFlightLegs: (from) => getPastFlightLegs(db, soleAirline(), from),
+    getSupersededFutureLegs: (nowSec) => getSupersededFutureLegs(db, soleAirline(), nowSec),
     getKeptFlightLegs: (from) => getKeptFlightLegs(db, soleAirline(), from),
-    getPastFlightLeg: (fn, o, d, from) => getPastFlightLeg(db, soleAirline(), fn, o, d, from),
+    getPastFlightLeg: (fn, o, d, from) =>
+      getFlightLegsOn(db, soleAirline(), fn, o, d, from, "past")[0] ?? null,
+    getKeptLegsOn: (fn, o, d, from) =>
+      getFlightLegsOn(db, soleAirline(), fn, o, d, from, "kept") as KeptFlightLeg[],
     getFlownRouteNumbers: (o, d) => getFlownRouteNumbers(db, soleAirline(), o, d),
     getStarlinkPairDates: (o, d, from, now) =>
       getStarlinkPairDates(db, soleAirline(), o, d, from, now),

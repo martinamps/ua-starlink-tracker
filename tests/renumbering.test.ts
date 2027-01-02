@@ -20,7 +20,10 @@ import { createReaderFactory } from "../src/database/reader";
 import { metrics } from "../src/observability/metrics";
 import {
   type LoggedRoute,
+  NEW_ROUTE_DAYS,
+  lastMove,
   leanWeight,
+  newRouteNote,
   readRenumbering,
   renumberedNote,
   stillUnsettled,
@@ -135,6 +138,40 @@ describe("the day, read from the log", () => {
     expect(readRenumbering(few)).toEqual({ day: null, kept: 1, judged: 7 });
   });
 
+  test("in a longer record, the newest move of the last four weeks", () => {
+    const read = (move?: number) => lastMove(week({ from: -NEW_ROUTE_DAYS - 7, move }), NOW);
+    expect(read()).toBeNull();
+    for (const move of [0, -5, -NEW_ROUTE_DAYS]) expect(read(move)).toBe(date(move));
+    for (const move of [1, -NEW_ROUTE_DAYS - 1]) expect(read(move)).toBeNull();
+    // A second one takes over on its day, not when the log first shows it.
+    const again = week({ from: 1, move: 1, share: 0.4 }).map((l) => ({
+      ...l,
+      arrival_airport: l.departure_airport === "DEN" ? "SFO" : "DEN",
+    }));
+    const both = [...week({ from: -21, to: 0, move: -12 }), ...again];
+    expect(lastMove(both, NOW)).toBe(date(-12));
+    expect(lastMove(both, NOW + DAY)).toBe(date(1));
+  });
+
+  test("a move that goes on the next day is one, from its first day", () => {
+    // A fifth of the numbers move a day after the others, as on 12 August 2026.
+    const legs = Array.from({ length: 24 }, (_, i) => i - 21).flatMap((d) =>
+      Array.from({ length: 1000 }, (_, n) => {
+        const moved = (n < 400 && d >= -6) || (n >= 400 && n < 600 && d >= -5);
+        const [departure_airport, arrival_airport] = routeOf(n, moved).split("-");
+        return {
+          flight_number: `UA${n + 1}`,
+          departure_airport,
+          arrival_airport,
+          dep_date: date(d),
+        };
+      })
+    );
+    expect(lastMove(legs, NOW)).toBe(date(-6));
+    // Gone from reach, its second day doesn't stand for it.
+    expect(lastMove(legs, NOW + (NEW_ROUTE_DAYS - 6 + 1) * DAY)).toBeNull();
+  });
+
   test("too few flights say nothing", () => {
     expect(readRenumbering(week({ move: 1 }).filter((_, i) => i % 2 === 0))).toEqual({
       day: null,
@@ -145,6 +182,38 @@ describe("the day, read from the log", () => {
 });
 
 describe("the weight and the sentence", () => {
+  test("on its new route, it counts the flights the odds rest on", () => {
+    const leg = { origin: "DEN", destination: "MOT" };
+    const said = (flights: number, planned: number, on: typeof leg | null, more = false) =>
+      newRouteNote(
+        "2027-01-06",
+        flights,
+        planned,
+        on ? [on] : [],
+        "UA5382",
+        "United",
+        NOW + 14 * DAY,
+        more
+      );
+    const move =
+      "United moved many flight numbers to other routes on Jan 6, and UA5382 looks like one of them.";
+    expect(said(1, 0, leg)).toBe(
+      `${move} These odds rest on the one flight from DEN to MOT we know of since then.`
+    );
+    expect(said(3, 2, null)).toBe(
+      `${move} These odds rest on the 3 flights we know of since then, 2 of them still to come.`
+    );
+    expect(said(1, 1, null)).toEndWith(
+      "rest on the one flight we know of since then, still to come."
+    );
+    expect(said(3, 2, leg, true)).toEndWith(
+      "rest on the flights from DEN to MOT we know of since then."
+    );
+    expect(said(1, 1, null, true)).toEndWith(
+      "rest on the flights we know of since then, still to come."
+    );
+  });
+
   test("a new route in the log leans the odds mostly up, no word of the number only down", () => {
     const weights = (["planned", "unknown", "seen"] as const).map((since) => [
       leanWeight(since, true),

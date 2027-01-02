@@ -42,6 +42,8 @@ export interface AirportDepartureRow {
   verified: boolean;
   /** The slot's operating airline: a partner's (Hawaiian on an AS number) may differ. */
   airline: string;
+  /** When the schedule row that names the plane was read. */
+  last_updated: number;
 }
 
 /**
@@ -79,6 +81,7 @@ function bookableStarlinkDepartures(
             aircraft_type: r.aircraft_type ?? null,
             verified: r.verified_wifi === "Starlink",
             airline: r.airline,
+            last_updated: r.last_updated,
           },
         ]
       : []

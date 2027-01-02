@@ -48,7 +48,9 @@ const repeated = (runs: string[], pattern: RegExp) => {
 };
 
 const ROSTER = /FROM united_fleet uf LEFT JOIN newest/;
-const SOURCE_STATE = /source_health\./;
+// The reads source-health.ts makes of its own state. The equipped predicate
+// looks at the same rows inside other queries.
+const SOURCE_STATE = /^SELECT value FROM meta WHERE key .*source_health\./;
 const STATS = /SELECT airline, COUNT\(\*\) n FROM starlink_planes/;
 
 describe("home reads each answer once per visit", () => {

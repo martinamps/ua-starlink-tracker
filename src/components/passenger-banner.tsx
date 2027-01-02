@@ -30,8 +30,8 @@ export interface BannerSpeed {
 }
 
 /** Where the passengers' checks stand: the airline's figure once it shows,
- * and before that how many it has of the number it needs. The count is the
- * server's at render; the script adds one for a check of theirs that counts. */
+ * and before that how many it has of the number it needs. The script takes
+ * that count away once a check has run. */
 function SpeedSoFar({ speed }: { speed: BannerSpeed }) {
   const { airline, progress, figure } = speed;
   if (figure) {
@@ -101,7 +101,7 @@ export function PassengerBanner({ site, speed }: { site: SiteConfig; speed?: Ban
             speed and round trip right here.
           </p>
           <div id="psgr-ask" className="mb-4 border-b border-subtle pb-3">
-            <p className="mb-2 text-sm text-secondary">
+            <p id="psgr-ask-why" className="mb-2 text-sm text-secondary">
               First type the number of the flight you're on, and your result can count toward our
               passengers' speed figure. Send it, and we'll show the plane our stored record has on
               it.
@@ -155,6 +155,11 @@ export function PassengerBanner({ site, speed }: { site: SiteConfig; speed?: Ban
               id="psgr-speed-result"
               aria-live="polite"
               className="mt-3 block hidden font-display text-xl text-primary"
+            />
+            <p
+              id="psgr-speed-short"
+              aria-live="polite"
+              className="mt-1 hidden text-sm text-secondary"
             />
             <p
               id="psgr-speed-saved"

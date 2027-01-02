@@ -208,10 +208,23 @@ describe("a typed sentence names its year", () => {
     ],
     klm: [
       {
-        opens: "KLM enabled the complimentary",
+        opens: "KLM was to enable the complimentary",
         why: "'then due … in the months ahead' follows its own day, 22 January 2026, in the same clause",
         said: ["months ahead"],
         by: ["2026-12-31"],
+      },
+    ],
+    american: [
+      {
+        opens: "On American's October 22, 2026 earnings call",
+        why: "'over the next year or so' is quoted as the chief executive's, beside the day it was said",
+        said: ["the next year"],
+        by: ["2027-12-31"],
+      },
+      {
+        opens: "American announced on October 8, 2026",
+        why: "the summary quotes the same words, beside the same day",
+        said: ["the next year"],
       },
     ],
     norwegian: [

@@ -13,10 +13,15 @@
  * have held them: nine such days, the weakest at 78 to 80%, and no other day
  * under 85%, Thanksgiving, Christmas and New Year included.
  *
+ * Alaska moves its numbers alike, 15% to 46% of them about once a month. On its
+ * files for 16 November 2025 to 28 October 2026 the same test finds nine of its
+ * eleven moves and no other day. The two it misses were at 84 to 87%.
+ *
  * Pure: the caller brings the log's legs and the clock.
  */
 import { monthDay } from "../components/ui/format";
 import { isoDateDaysAgo } from "../database/sql/windows";
+import { orList } from "../utils/airport-aliases";
 
 /** A day with a smaller share of its legs on routes their numbers had is a move.
  * Between the weakest move, whose share wavers around 80% from build to build,
@@ -51,8 +56,9 @@ export interface RenumberingRead {
 const dayBefore = (date: string, days: number): string =>
   isoDateDaysAgo(days, Date.parse(`${date}T00:00:00Z`) / 1000);
 
-/** The first day in the log on which many numbers fly routes new to them. */
-export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
+/** Each day the legs hold enough to judge, oldest first, with the share of its
+ * legs on routes their numbers had in the days before. */
+function judgedDays(legs: Iterable<LoggedRoute>): Array<{ date: string; share: number }> {
   const days = new Map<string, Map<string, Set<string>>>();
   for (const l of legs) {
     let day = days.get(l.dep_date);
@@ -69,7 +75,7 @@ export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
   }
   const size = (day: Map<string, Set<string>> | undefined) =>
     [...(day?.values() ?? [])].reduce((sum, routes) => sum + routes.size, 0);
-  const read: RenumberingRead = { day: null, kept: null, judged: 0 };
+  const judged: Array<{ date: string; share: number }> = [];
   for (const [date, numbers] of [...days].sort(([a], [b]) => a.localeCompare(b))) {
     const before = Array.from({ length: HISTORY_DAYS }, (_, i) => days.get(dayBefore(date, i + 1)));
     if (before.some((day) => size(day) < HISTORY_FULL * size(numbers))) continue;
@@ -82,12 +88,45 @@ export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
       kept += [...routes].filter((r) => had.includes(r)).length;
     }
     if (known < MIN_LEGS) continue;
-    const share = kept / known;
-    read.judged += 1;
-    read.kept = Math.min(read.kept ?? 1, share);
-    if (share < MOVED_BELOW) read.day ??= date;
+    judged.push({ date, share: kept / known });
   }
-  return read;
+  return judged;
+}
+
+/** The first day in the log on which many numbers fly routes new to them. */
+export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
+  const judged = judgedDays(legs);
+  return {
+    day: judged.find((d) => d.share < MOVED_BELOW)?.date ?? null,
+    kept: judged.length > 0 ? Math.min(...judged.map((d) => d.share)) : null,
+    judged: judged.length,
+  };
+}
+
+/** Days after a move that a number it gave to another route is still priced on
+ * its flights since then. The usual rules never catch up: they go on counting
+ * sightings of the old route at the hour of the new one. Replayed over past
+ * moves, their squared error was 25% to 37% higher on each day tried, 5 to 28. */
+export const NEW_ROUTE_DAYS = 28;
+/** Days before a move in which a route flown is one its number had. */
+export const BEFORE_MOVE_DAYS = 7;
+
+/**
+ * The newest move of the last NEW_ROUTE_DAYS that has begun, from legs that reach
+ * BEFORE_MOVE_DAYS further back; null for none. The day after a move can still
+ * read as one (12 August 2026, at 81%): days so close are one move, and its
+ * first is the day.
+ */
+export function lastMove(legs: Iterable<LoggedRoute>, nowSec: number): string | null {
+  let day: string | null = null;
+  let low: string | null = null;
+  const today = isoDateDaysAgo(0, nowSec);
+  for (const { date, share } of judgedDays(legs)) {
+    if (share >= MOVED_BELOW || date > today) continue;
+    if (!low || low < dayBefore(date, HISTORY_DAYS)) day = date;
+    low = date;
+  }
+  return day && day >= isoDateDaysAgo(NEW_ROUTE_DAYS, nowSec) ? day : null;
 }
 
 /** Days after the day that its numbers are still treated as unsettled. Most
@@ -143,6 +182,38 @@ export function renumberedNote(
       ? `we don't know yet whether ${flightNumber} is one of them`
       : `${flightNumber} looks like one of them`;
   return `${airline} ${moves} many flight numbers to other routes on ${monthDay(day, nowSec)}, and ${ours}. These odds may be for its old route.`;
+}
+
+/**
+ * The sentence under the odds of a number on its new route, while they rest on
+ * fewer flights there than odds of its own take. `flights` counts all the odds
+ * weigh: those that have left since the move, and the `planned` ones to come.
+ * `uncounted`: there are more of them than that, so the sentence gives no number.
+ * `legs`: the routes they are on, or none where that is every one the number has
+ * flown since. The page may not list them yet.
+ */
+export function newRouteNote(
+  day: string,
+  flights: number,
+  planned: number,
+  legs: ReadonlyArray<{ origin: string; destination: string }>,
+  flightNumber: string,
+  airline: string,
+  nowSec: number,
+  uncounted = false
+): string {
+  const known = uncounted ? "flights" : flights === 1 ? "one flight" : `${flights} flights`;
+  const toCome =
+    planned === 0
+      ? ""
+      : planned === flights
+        ? ", still to come"
+        : uncounted
+          ? ""
+          : `, ${planned} of them still to come`;
+  const on =
+    legs.length > 0 ? ` ${orList(legs.map((l) => `from ${l.origin} to ${l.destination}`))}` : "";
+  return `${airline} moved many flight numbers to other routes on ${monthDay(day, nowSec)}, and ${flightNumber} looks like one of them. These odds rest on the ${known}${on} we know of since then${toCome}.`;
 }
 
 /**

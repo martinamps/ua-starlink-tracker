@@ -53,7 +53,8 @@
  *   job, class:      united_check.held only: verifier | discovery, and
  *                    settle | reconfirm | sighted (closed unions in
  *                    united-check-budget.ts; sighted is discovery's alone) (2, 3);
- *                    united_check.due_no_flight carries class alone
+ *                    united_check.due_no_flight carries class alone,
+ *                    united_check.refused job alone
  *   bucket:          api | mcp | page — http.rate_limited only (the limiter's meter) (3)
  *   key_kind:        v4 | v6_64 | v6_addr | other — http.rate_limited and
  *                    http.rate_limit_exempt only: what one limiter count
@@ -107,6 +108,7 @@
  *   dest, activated: landing.referrer only: document | iframe | empty |
  *                    other | none (classifyFetchDest); yes | no
  *                    (classifyActivation)                             (5, 2)
+ *   in_total:        fleet.left only (normalizeInTotal): yes | no     (2)
  *   market:          http.request only (classifyMarket): home | abroad |
  *                    unknown, against the site's home market      (3)
  *   preload:         http.request only (classifyPreload): none | prefetch |
@@ -291,6 +293,11 @@ export function normalizeFleet(raw: string | null | undefined): string {
 export function normalizeStarlinkStatus(raw: string | null | undefined): string {
   if (raw === "confirmed" || raw === "negative") return raw;
   return "unknown";
+}
+
+/** `in_total` on `fleet.left`: whether the plane was in the airline's total. */
+export function normalizeInTotal(inTotal: boolean): "yes" | "no" {
+  return inTotal ? "yes" : "no";
 }
 
 // UA mainline plus its Express operators; anything else buckets to "other".
@@ -1707,6 +1714,8 @@ const CHART_REJECT_REASONS: ReadonlySet<string> = new Set([
   "date_old",
   "date_backwards",
   "count_invalid",
+  "type_unknown",
+  "type_twice",
   "type_size",
   "types_left_out",
   "connected_jump",
@@ -1792,6 +1801,11 @@ export const COUNTERS = {
   // A fleet write refused at the membership gate (fleet-admission.ts) —
   // tags: source (FleetSource), reason (invalid_registration|non_airliner), airline
   FLEET_ROW_REJECTED: "fleet.row_rejected",
+  // Planes that left an airline's roster, one per plane, in the hourly sheet
+  // read or the fleet sync (database/fleet-standing.ts). The log names them,
+  // at error level when over MANY_LEAVE_LIMIT go at once.
+  // tags: in_total (normalizeInTotal; no: a type outside the programme), airline
+  FLEET_LEFT: "fleet.left",
   // An airline's own chart failed its bounds (database/chart-bounds.ts), so
   // it was not stored (parse; store, where the good one stays instead), cannot
   // stand in a headline (sync, read), or had a complete type's tails left
@@ -1964,6 +1978,12 @@ export const COUNTERS = {
   // means even new and unsettled tails are waiting.
   // tags: job (verifier|discovery), class (settle|reconfirm), airline
   UNITED_CHECK_HELD: "united_check.held",
+  // A check united.com turned away while it is known to refuse us. Counted
+  // here and not in verification.check, not even as another result: the
+  // failed-checks alarm divides by every result, so a refusal there would
+  // either set it off or hide a failure of the few Alaska and Hawaiian checks.
+  // tags: job (verifier|discovery), airline
+  UNITED_CHECK_REFUSED: "united_check.refused",
 
   // User-facing flight lookup outcome — how often we actually answer the question.
   // tags: endpoint (api_check|api_predict|mcp), outcome (verified_yes|verified_no|type_yes|type_no|
@@ -2240,6 +2260,10 @@ export const GAUGES = {
   // added or dropped more than SHEET_DAILY_LIMIT in a day (listing-rule.ts),
   // set by each hourly read; 0 when none wait. tags: change (added|dropped), airline
   SHEET_CHANGES_HELD: "sheet.changes_held",
+  // Hours since a sheet read could last take a plane out of the total
+  // (database/fleet-standing.ts), set by each hourly read: about 0 after one
+  // that could. From 24 on, each read also logs an error. tags: airline
+  FLEET_LEAVERS_BLOCKED_HOURS: "fleet.leavers_blocked_hours",
   // 1 while that source is past its own quiet threshold, else 0: one monitor
   // covers every source without repeating the thresholds. tags: source, airline
   SOURCE_QUIET: "source.quiet",
@@ -2273,8 +2297,8 @@ export const GAUGES = {
   PRECISION_SWAP_N: "precision.swap.n",
   PRECISION_SWAP_CHECKS: "precision.swap.checks",
 
-  // The day United moves many of its flight numbers to other routes, read from
-  // the assignment log at each build of the leg index, about every 15 minutes
+  // The day United or Alaska moves many of its flight numbers to other routes,
+  // read from the assignment log at each build of the leg index, about every 15 minutes
   // (outlook/renumbering.ts); the log line "renumbering" names it when it
   // changes. tags: airline
   //   kept_share: the smallest share of a judged day's legs on routes their
@@ -2452,8 +2476,9 @@ export const GAUGES = {
   // The yes that stood a day before each United departure of one local date,
   // by what then flew (src/scripts/answer-record.ts), once a day about two
   // days after the date. The outcomes add up to the answers kept.
-  // tags: airline, outcome (right | wrong, and not checked: unplaced_right |
-  //   unplaced_wrong | unheard | unclear | late, normalizeAnswerOutcome)
+  // tags: airline, outcome (right | wrong, the same by number and hour alone:
+  //   unplaced_right | unplaced_wrong, and not checked: unheard | unclear |
+  //   late, normalizeAnswerOutcome)
   ANSWER_RECORD_FLIGHTS: "answer_record.flights",
 
   // Exited children of the server not yet reaped (state Z, parent = server).

@@ -13,10 +13,21 @@ import { legQuery } from "../client/answer-path";
 import {
   type DayLeg,
   UNCONFIRMED_ADVICE,
+  alternativesTitle,
   cancelledClause,
   otherLegsClauses,
 } from "../client/flight-answer";
-import { capitalize, coldShare, flightLabel, flightShare } from "../components/ui/format";
+import { type LegAnswer, coversFlights } from "../client/leg-odds";
+import {
+  capitalize,
+  coldShare,
+  flightLabel,
+  flightPhrase,
+  flightShare,
+  monthDay,
+  oddsWithRest,
+} from "../components/ui/format";
+import { type ListedDoubt, doubtClause } from "../components/ui/listed-doubt";
 import type { AssignmentLogRow, SameDayAlternative } from "../database/assignment-log";
 import { toIata } from "./airport-code";
 import { airportClock } from "./airport-tz";
@@ -30,13 +41,27 @@ export function watchFeedEnabled(site: Pick<SiteConfig, "features" | "scope">): 
   return site.features.checkFlightPage && site.scope !== "ALL" && site.scope !== "QR";
 }
 
+/** A number's legs, each with its own odds, as the rows of its page. */
+export interface LegsForecast {
+  /** `brief` is the row's word for the title: "42%", "may be cancelled". */
+  rows: readonly (LegAnswer & { brief: string })[];
+  /** What the page says under them: what they rest on, or why they are low. */
+  basis: string;
+}
+
 export type WatchVerdict =
   | {
       state: "prediction";
       probability: number | null;
       observations: number;
+      /** Those of them still to leave, with a plane assigned. */
+      planned?: number;
       /** The odds and why they are lower than usual (unassignedAnswer), where they are. */
       lowered?: string;
+      /** What the odds rest on, where that is no recent flights (src/api/odds-rest.ts). */
+      rest?: string;
+      /** In place of the one figure, where the number's legs are far from it. */
+      legs?: LegsForecast;
       /** What the event says in place of odds, where the number alone answers:
        * every plane that can fly it has Starlink, or we have no recent record
        * of the number. The title after the number, and the line below. */
@@ -118,6 +143,9 @@ export interface EntryLeg {
   dayLog: readonly AssignmentLogRow[];
 }
 
+/** Another flight of the day on a plane we count, with the doubt it takes. */
+export type ListedAlternative = SameDayAlternative & ListedDoubt;
+
 export interface WatchIcsInput {
   canonicalHost: string;
   fn: string;
@@ -125,7 +153,7 @@ export interface WatchIcsInput {
   date: string;
   verdict: WatchVerdict;
   history: readonly AssignmentLogRow[];
-  alternatives: readonly SameDayAlternative[];
+  alternatives: readonly ListedAlternative[];
   /** A yes for some of the date's legs, or for legs on different planes: the
    * ones it covers, and the rest. */
   partial?: {
@@ -270,9 +298,11 @@ export function watchSummary(input: WatchIcsInput): string {
     case "prediction":
       body = verdict.said
         ? `${flight} · ${verdict.said.title}`
-        : verdict.probability === null
-          ? `${flight} · Starlink status pending`
-          : `${flight} · ${flightLabel(verdict.probability, verdict.observations)} chance of Starlink`;
+        : verdict.legs
+          ? `${flight} · Starlink chance: ${verdict.legs.rows.map((l) => `${l.origin}→${l.destination} ${l.brief}`).join(", ")}`
+          : verdict.probability === null
+            ? `${flight} · Starlink status pending`
+            : `${flight} · ${flightLabel(verdict.probability, verdict.observations)} chance of Starlink`;
       break;
     case "yes": {
       const route = dep && arr ? ` ${toIata(dep)}→${toIata(arr)}` : "";
@@ -346,6 +376,10 @@ function partialTitle(partial: PartialYes): string {
     if (l.left) return `${pair} already left`;
     if (l.unconfirmed) return `${pair} not confirmed`;
     if (l.starlink === false) return `not ${pair}`;
+    if (l.odds) {
+      const { probability, n_observations } = l.odds;
+      return `${pair} ${flightLabel(probability, n_observations)} chance${l.dated ? "" : " if flown"}`;
+    }
     return l.dated ? `${pair} unknown` : `${pair} unknown if flown`;
   });
   const plane = onePlane(partial) ? ` · ${partial.covered[0].tail}` : "";
@@ -382,6 +416,18 @@ function notWholeFlight(partial: PartialYes, now: number, subject = "the yes"): 
     formatLocal(l.lastRead.at, l.origin)
   );
   return `Not the whole flight: ${subject} is for ${coveredLegs(partial, " → ")}${others}.`;
+}
+
+/** The odds of the legs a yes leaves open, as their rows on the page give them. */
+function openLegsOdds(others: readonly DayLeg[]): string[] {
+  const odds = others.flatMap((l) =>
+    l.odds
+      ? [
+          `${flightPhrase(l.odds.probability, l.odds.n_observations)} on ${l.origin} → ${l.destination}`,
+        ]
+      : []
+  );
+  return odds.length > 0 ? [`Chance of Starlink: ${odds.join(", ")}.`] : [];
 }
 
 /**
@@ -433,16 +479,29 @@ export function watchDescription(input: WatchIcsInput): string[] {
     onLeg.length > 0 ? "Current aircraft not confirmed." : "No aircraft assigned yet.";
   switch (verdict.state) {
     case "prediction":
-      lines.push(
-        verdict.said
-          ? `${pending} ${verdict.said.line}`
-          : (verdict.lowered ??
-              (verdict.probability === null
-                ? pending
-                : verdict.observations > 0
-                  ? `${pending} ${capitalize(flightShare(verdict.probability, fn, verdict.observations))}.`
-                  : `${pending} ${coldShare(verdict.probability, fn)}.`))
-      );
+      if (verdict.legs) {
+        const { rows, basis } = verdict.legs;
+        lines.push(
+          `${pending} ${coversFlights(fn, rows)} Starlink on ${monthDay(input.date, input.now)}:`,
+          ...rows.map(
+            (l) => `${l.origin} → ${l.destination}: ${l.word}${l.note ? ` ${l.note}` : ""}`
+          ),
+          basis
+        );
+      } else {
+        lines.push(
+          verdict.said
+            ? `${pending} ${verdict.said.line}`
+            : (verdict.lowered ??
+                (verdict.probability === null
+                  ? pending
+                  : verdict.rest
+                    ? `${pending} ${oddsWithRest(verdict.probability, fn, verdict.rest)}`
+                    : verdict.observations > 0
+                      ? `${pending} ${capitalize(flightShare(verdict.probability, fn, verdict.observations, verdict.planned))}.`
+                      : `${pending} ${coldShare(verdict.probability, fn)}.`))
+        );
+      }
       if (verdict.partnerNote) lines.push(verdict.partnerNote);
       break;
     case "yes":
@@ -460,6 +519,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
             verdict.planned || verdict.probably || verdict.likely ? "this" : "the yes"
           )
         );
+        lines.push(...openLegsOdds(input.partial.others));
         lines.push(...new Set(input.partial.others.flatMap((l) => l.unconfirmed ?? [])));
       }
       break;
@@ -489,10 +549,10 @@ export function watchDescription(input: WatchIcsInput): string[] {
   }
 
   if (verdict.state === "no" && alternatives.length > 0) {
-    lines.push("", "Starlink flights on this route that day:");
+    lines.push("", `${alternativesTitle(alternatives)}:`);
     for (const a of alternatives) {
       lines.push(
-        `${a.flight_number} ${formatLocalTime(a.departure_time, dep)} (${a.tail_number}${a.aircraft_type ? `, ${a.aircraft_type}` : ""})`
+        `${a.flight_number} ${formatLocalTime(a.departure_time, dep)} (${a.tail_number}${a.aircraft_type ? `, ${a.aircraft_type}` : ""}${doubtClause(a)})`
       );
     }
   }
@@ -757,16 +817,16 @@ export function seenNearDeparture(record: Parameters<typeof flownConfirmed>[0]):
 /** A flown yes in the title: as sure as the least sure plane it names. */
 function flownMark(records: readonly AssignmentLogRow[]): string {
   const yes = records.filter((r) => r.starlink === 1 && flownConfirmed(r));
-  const probably = yes.some((r) => r.starlink_unverified);
+  const word = yes.some((r) => r.starlink_unverified)
+    ? "probably"
+    : yes.some((r) => r.starlink_listed)
+      ? "likely"
+      : null;
   // Last seen on the flight hours before it left: the page says no more either.
   if (!yes.every(seenNearDeparture)) {
-    return `${probably ? "probably " : ""}was assigned a Starlink plane:`;
+    return `${word ? `${word} ` : ""}was assigned a Starlink plane:`;
   }
-  return probably
-    ? "probably Starlink"
-    : yes.some((r) => r.starlink_listed)
-      ? "likely Starlink"
-      : "Starlink ✅";
+  return word ? `${word} Starlink` : "Starlink ✅";
 }
 
 export function flownSummary(

@@ -306,6 +306,7 @@ describe("the words", () => {
       left: "2026-12-06",
       departed: true,
       shownUntil: "2026-12-11",
+      atLatest: false,
       readStarlink: "2026-12-08",
     });
   });

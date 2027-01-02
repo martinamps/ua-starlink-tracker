@@ -41,8 +41,10 @@
  * is in the same address list, and the flight is typed. Nor can it tell
  * senders apart: one dish is two connections (its IPv4 address and its IPv6
  * /56), and nothing in one request ties the two together. So no figure is one
- * plane's (MIN_PLANES) or one day's (MIN_DAYS), and the pages say plainly that
- * a few senders could still sway or make up a figure.
+ * plane's (MIN_PLANES) or one day's (MIN_DAYS), and a figure's caveats say
+ * plainly that a few senders could still sway it or make it up.
+ *
+ * No figure shows from today's check at all: see SPEED_FIGURES_FROM.
  */
 
 import { createHmac, randomBytes } from "node:crypto";
@@ -115,12 +117,27 @@ export const MAX_SPEED_SAMPLE_ROWS = 110_000;
 export const SPEED_TOKEN_LIFE_MS = SPEED_DOWNLOAD_CAP_MS + 60_000;
 
 /**
- * What the pages show, and when. About 35 people a day open United's site
- * from a plane (25 Nov-8 Dec): too few for one plane ever to gather a figure
- * of its own, enough for a type or the airline. So a type's medians show once
- * it has TYPE_MIN_SAMPLES checks in the last SPEED_WINDOW_DAYS, the airline's
- * once it has FLEET_MIN_SAMPLES, either only from MIN_PLANES planes or more
- * and on MIN_DAYS days or more, and never a plane's.
+ * When a check long enough to read the link's full speed went live, unix
+ * seconds; null while there is none. Today's 4 MiB is over in under a second,
+ * before a connection with a satellite's delay is up to speed, so its results
+ * read far too low whatever their number. They are kept, and no page, feed or
+ * answer shows a figure from them. The check that replaces it sets its own
+ * start here, and only results from the next full hour on count (a row holds
+ * its hour alone). Set it once that check is live, or safely later than its
+ * deploy: short results stored after this time would count. The words that
+ * say there is no figure go then: SPEED_CHECK_NOTICE.shown, speedAnswer and
+ * the onboard box's lines after a check (src/client/speed-check.ts).
+ */
+export const SPEED_FIGURES_FROM: number | null = null;
+
+/**
+ * What the pages show from SPEED_FIGURES_FROM on. About 35 people a day open
+ * United's site from a plane (25 Nov-8 Dec): too few for one plane ever to
+ * gather a figure of its own, enough for a type or the airline. So a type's
+ * medians show once it has TYPE_MIN_SAMPLES checks in the last
+ * SPEED_WINDOW_DAYS, the airline's once it has FLEET_MIN_SAMPLES, either only
+ * from MIN_PLANES planes or more and on MIN_DAYS days or more, and never a
+ * plane's.
  */
 export const SPEED_WINDOW_DAYS = 30;
 export const TYPE_MIN_SAMPLES = 20;
@@ -539,14 +556,23 @@ export interface SpeedFigures {
 }
 
 /** Read through a ten-minute memo; a database without the table (a snapshot
- * from before it) shows nothing. */
-export function createSpeedFigures(db: Database, now: () => number = Date.now): SpeedFigures {
+ * from before it) shows nothing. `from` is SPEED_FIGURES_FROM but in tests. */
+export function createSpeedFigures(
+  db: Database,
+  now: () => number = Date.now,
+  from: number | null = SPEED_FIGURES_FROM
+): SpeedFigures {
   const cache = memo<SpeedFigure | null>({ ttlSec: 600, maxEntries: 200 });
+  const sinceSec = () =>
+    Math.max(
+      Math.floor(now() / 1000) - SPEED_WINDOW_DAYS * 86400,
+      Math.ceil((from ?? 0) / 3600) * 3600
+    );
   const read = (key: string, airline: string, min: number, family?: string) =>
     cache(key, () => {
+      if (from === null) return null;
       try {
-        const since = Math.floor(now() / 1000) - SPEED_WINDOW_DAYS * 86400;
-        return speedFigure(speedStats(db, airline, since, family), min);
+        return speedFigure(speedStats(db, airline, sinceSec(), family), min);
       } catch {
         return null;
       }
@@ -558,8 +584,7 @@ export function createSpeedFigures(db: Database, now: () => number = Date.now): 
     progress: (airline) =>
       counts(airline, () => {
         try {
-          const since = Math.floor(now() / 1000) - SPEED_WINDOW_DAYS * 86400;
-          const s = speedStats(db, airline, since);
+          const s = speedStats(db, airline, sinceSec());
           return { samples: s?.samples ?? 0, planes: s?.planes ?? 0, days: s?.days ?? 0 };
         } catch {
           return null;
@@ -572,7 +597,8 @@ export function createSpeedFigures(db: Database, now: () => number = Date.now): 
 export const SPEED_CHECK_NOTICE = {
   what: `The same box offers a speed check. ${SPEED_CHECK_WHAT} It measures the path from your device to our server, so a speed test run against a nearer server can read higher.`,
   kept: `${SPEED_CHECK_PRIVACY_NOTE} We keep at most ${SAMPLES_PER_PLANE_PER_DAY} results a day tied to one plane, and none for longer than a year.`,
-  shown: `A result counts toward a figure only when our stored schedule named a plane for the flight you sent, as you sent it or within ${SPEED_HOLD_DAYS_WORD} days from our record of the plane that flew it, and our record counted that plane as having Starlink. That keeps out checks with no flight and flights on other planes, but it can't prove a check came from on board: Starlink's address list also covers dishes at home, and the flight is typed. Nor can we tell senders apart, so a few people sending checks could sway a figure or make one up. An aircraft type's medians appear on its page once it has ${TYPE_MIN_SAMPLES} counted checks from at least ${MIN_PLANES} planes on at least ${MIN_DAYS} different days in the last ${SPEED_WINDOW_DAYS} days, and the airline's, on the free Wi-Fi page, once it has ${FLEET_MIN_SAMPLES}. No single plane's speed is shown.`,
+  shown:
+    "We publish no speed figure from these checks. The download is over too soon to reach the full speed of a satellite link, so a result can read much lower than the plane's Wi-Fi.",
 } as const;
 
 /** Where a figure links for the account above: the method page's section,

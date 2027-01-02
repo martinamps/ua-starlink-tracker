@@ -53,11 +53,16 @@ export interface RouteFlightLeg {
   withdrawn: boolean;
 }
 
+/** A logged leg without what we hold of its plane. */
+export type PastLeg = Omit<
+  RouteFlightLeg,
+  "aircraft_type" | "equipped" | "verified" | "settled_negative"
+>;
+
 /** Which of two rows speaks for one departure: the plane seen on it last, even
  * one since taken off. That sighting already showed the flight leave the other
  * plane, and nobody has seen it go back. */
-export const outranks = (a: RouteFlightLeg, b: RouteFlightLeg): boolean =>
-  a.last_seen > b.last_seen;
+export const outranks = (a: PastLeg, b: PastLeg): boolean => a.last_seen > b.last_seen;
 
 /** One pair, and of it only the stored spellings in `numbers` where given. */
 type LegFilter = { origin: string; destination: string; numbers?: readonly string[] } | null;
@@ -112,9 +117,11 @@ function loggedLegs(
   const scope = slotScope(airline, true);
   const where = filter
     ? {
-        sql: `uf.departure_airport = ? AND uf.arrival_airport = ?${
-          filter.numbers ? ` AND uf.flight_number IN (${placeholders(filter.numbers)})` : ""
-        }`,
+        // The unary plus keeps SQLite off the route's index: a number's own rows
+        // are a few hundred a year, a busy route's many thousands.
+        sql: filter.numbers
+          ? `+uf.departure_airport = ? AND +uf.arrival_airport = ? AND uf.flight_number IN (${placeholders(filter.numbers)})`
+          : "uf.departure_airport = ? AND uf.arrival_airport = ?",
         params: [filter.origin, filter.destination, ...(filter.numbers ?? [])],
       }
     : { sql: "1=1", params: [] as string[] };
@@ -368,27 +375,65 @@ export function getAllFlightLegs(db: Database, airline: string): RouteFlightLeg[
   return loggedLegs(db, airline, null);
 }
 
+/** The airline's legs from local date `fromDate` on that have left the log's
+ * week, without what we hold of their planes: looking that up for each of some
+ * 50,000 rows takes ten times as long as reading them. */
+export function getPastFlightLegs(db: Database, airline: string, fromDate: string): PastLeg[] {
+  if (!AIRLINES[airline]) return [];
+  const scope = slotScope(airline, true);
+  const rows = db
+    .query(
+      `SELECT uf.airline, uf.flight_number, uf.departure_airport, uf.arrival_airport, uf.dep_date,
+              uf.departure_time, uf.arrival_time, uf.tail_number, uf.last_seen, uf.withdrawn_at
+       FROM flown_assignments uf
+       WHERE uf.departure_time IS NOT NULL AND uf.arrival_airport IS NOT NULL
+         AND ${scope.sql} AND uf.dep_date >= ?`
+    )
+    .all(...scope.params, fromDate) as Array<
+    Omit<PastLeg, "withdrawn"> & { airline: string; withdrawn_at: number | null }
+  >;
+  return rows.filter(notCancelled(db, rows)).map(({ airline: listed, withdrawn_at, ...leg }) => ({
+    ...leg,
+    flight_number: slotFlightKey(leg.flight_number, listed) ?? leg.flight_number,
+    withdrawn: withdrawn_at !== null,
+  }));
+}
+
+/** The coming legs the log holds with a plane since swapped off them (SUPERSEDED_FUTURE_LEG). */
+export function getSupersededFutureLegs(
+  db: Database,
+  airline: string,
+  nowSec: number
+): Array<Pick<RouteFlightLeg, "tail_number" | "departure_airport" | "departure_time">> {
+  return db
+    .query(
+      `SELECT uf.tail_number, uf.departure_airport, uf.departure_time FROM flight_assignment_log uf
+       WHERE uf.airline = ? AND ${SUPERSEDED_FUTURE_LEG}`
+    )
+    .all(airline, nowSec) as ReturnType<typeof getSupersededFutureLegs>;
+}
+
 /**
- * A number's newest departure on a pair among the rows that left the log's
- * week, from local date `fromDate` on: the plane seen on it last, as outranks
- * has it. Null when none is kept.
+ * A number's departures on a pair from local date `fromDate` on, newest first,
+ * of one day the plane seen on it last, as outranks has it: the rows that left
+ * the log's week ("past"), or those and the week's, each with when the log
+ * first held it ("kept").
  */
-export function getPastFlightLeg(
+export function getFlightLegsOn(
   db: Database,
   airline: string,
   flightNumber: string,
   origin: string,
   destination: string,
-  fromDate: string
-): RouteFlightLeg | null {
+  fromDate: string,
+  source: "past" | "kept"
+): Array<RouteFlightLeg & { first_seen?: number }> {
   const cfg = AIRLINES[airline];
-  if (!cfg) return null;
+  if (!cfg) return [];
   const numbers = buildAirlineFlightNumberVariants(cfg, flightNumber);
-  return (
-    loggedLegs(db, airline, { origin, destination, numbers }, null, "past", fromDate)
-      .filter((l) => l.flight_number === flightNumber)
-      .sort((a, b) => b.dep_date.localeCompare(a.dep_date) || b.last_seen - a.last_seen)[0] ?? null
-  );
+  return loggedLegs(db, airline, { origin, destination, numbers }, null, source, fromDate)
+    .filter((l) => l.flight_number === flightNumber)
+    .sort((a, b) => b.dep_date.localeCompare(a.dep_date) || b.last_seen - a.last_seen);
 }
 
 /**

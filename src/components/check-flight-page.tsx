@@ -1,4 +1,4 @@
-import { AHEAD_SHARES, aheadOn } from "../airlines/ahead-shares";
+import { aheadOn, hasAheadShares } from "../airlines/ahead-shares";
 import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
 import { ownPlanes, partnerWifiUnknown } from "../airlines/partner-numbers";
 import { AIRLINES, type AirlineConfig, type SiteConfig, siteAirline } from "../airlines/registry";
@@ -65,6 +65,7 @@ import {
   typeSettled,
   undatedOpening,
   usualAnswer,
+  withLeftNote,
 } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
@@ -109,6 +110,9 @@ interface CheckFlightPageProps {
   unseen?: UnseenFlight;
   /** Beside `unknownFlight`, where no such rule answers: we never saw it fly. */
   neverSeen?: boolean;
+  /** Beside `unknownFlight`, where planes without Starlink alone fly it: its
+   * odds, and why. */
+  outsideOdds?: string;
   /** Beside `unknownFlight`: a partner flies the number, or may, and we never
    * saw one of the airline's own planes on it. */
   partner?: boolean;
@@ -185,7 +189,7 @@ export function nextFlightAsk(
     next,
     listedStatus: listedWording(cfg).status,
     ...(wholeTypes ? { wholeTypes } : {}),
-    ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
+    ...(hasAheadShares(cfg.code) ? { aheadShares: cfg.code } : {}),
   };
 }
 
@@ -218,7 +222,7 @@ export function answerContext(
     listedStatus: listedWording(cfg).status,
     ...(wholeTypes ? { wholeTypes } : {}),
     aircraftTiming: aircraftTiming(cfg),
-    ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
+    ...(hasAheadShares(cfg.code) ? { aheadShares: cfg.code } : {}),
     zoneFor: (code) => airportTimezone(code),
     liveTv: site.features.liveTvPage ? SEATBACK_LIVE_TV_COPY : null,
     watchEnabled: watchFeedEnabled(site),
@@ -238,6 +242,7 @@ export function answerContext(
     ...(dated.oddsNote ? { oddsNote: dated.oddsNote } : {}),
     ...(dated.lowOddsNote ? { lowOddsNote: dated.lowOddsNote } : {}),
     ...(dated.movedNote ? { movedNote: dated.movedNote } : {}),
+    ...(dated.oddsRest ? { oddsRest: dated.oddsRest } : {}),
     ...(dated.unseen ? { unseen: dated.unseen } : {}),
   };
 }
@@ -429,6 +434,7 @@ export default function CheckFlightPage({
   unknownFlight,
   unseen,
   neverSeen = false,
+  outsideOdds,
   partner = false,
   invalid,
   typed,
@@ -552,7 +558,7 @@ export default function CheckFlightPage({
       a: partnersFly
         ? `Pick your travel date above. If we see one of ${ownPlanes(fn)} on the flight, the answer comes from that plane. ${partnerWifiUnknown(fn)}`
         : fn
-          ? `Pick your travel date above. ${answerFromLine(timing, airlineName)} Before that, you get ${cfg.flightHistoryModel ? `Starlink odds from recent ${fn} flights, weighted to the latest` : `the share of the aircraft flying ${fn} that have Starlink`}.`
+          ? `Pick your travel date above. ${answerFromLine(timing, airlineName)} Before that, you get ${cfg.flightHistoryModel ? (outsideOdds || flight?.prediction?.rest || dated?.oddsRest ? `our Starlink odds for ${fn}` : `Starlink odds from recent ${fn} flights, weighted to the latest`) : `the share of the aircraft flying ${fn} that have Starlink`}.`
           : `Enter your flight number (for example ${flightExample}) and travel date above. We check the aircraft scheduled for that flight against our list of Starlink aircraft.`,
     },
     {
@@ -608,7 +614,7 @@ export default function CheckFlightPage({
   const names = [cfg.shortName, cfg.name, airlineName];
   const otherDates =
     flight && (assigned || unheld)
-      ? (briefOtherDates(flight, names) ?? otherDatesLine(flight, names))
+      ? (briefOtherDates(flight, names) ?? withLeftNote(flight, otherDatesLine(flight, names)))
       : null;
   const opening = flight && briefOpening(flight, timing, airlineName, names);
   const lead = !flight
@@ -654,7 +660,9 @@ export default function CheckFlightPage({
   // The number's one figure is true of none of them, and has no line here.
   const oddsDated =
     flight && legs?.some((l) => l.probability !== null)
-      ? `The chances weigh recent ${flight.flightNumber} flights, as of ${longDate(pageNowSec)}.`
+      ? flight.prediction?.rest
+        ? `The chances are as of ${longDate(pageNowSec)}. ${flight.prediction.rest}`
+        : `The chances weigh recent ${flight.flightNumber} flights, as of ${longDate(pageNowSec)}.`
       : "";
   const legsLead =
     flight && legs ? (
@@ -711,6 +719,8 @@ export default function CheckFlightPage({
       `${unseenLead(fn, unseen, pageNowSec)}. ${unseenRule(unseen)}`
     ) : fn && partner ? (
       `${neverSeen ? `We haven't seen ${fn} yet. ` : ""}${partnerWifiUnknown(fn)}`
+    ) : fn && outsideOdds ? (
+      `${outsideOdds} Pick your travel date to check ${fn}.`
     ) : fn && neverSeen ? (
       `We haven't seen ${fn} yet. ${BOOKING_CHECK} Then pick your travel date.`
     ) : fn ? (
@@ -826,7 +836,8 @@ export default function CheckFlightPage({
   // inside the window; every listed row is one of them (oddsWeighAll).
   const earlierWeighed =
     latestUnderOdds &&
-    (flight?.prediction?.n_observations ?? 0) > (flight?.latestFlights?.length ?? 0);
+    (flight?.prediction?.n_observations ?? 0) - (flight?.prediction?.n_planned ?? 0) >
+      (flight?.latestFlights?.length ?? 0);
   // Beside a yes or no, never beside odds or a day we have no answer for: the score measures our reading of
   // the plane on the flight, which a forecast doesn't have yet. Nor beside an
   // answer that says how far to trust it hours ahead: the score compares two

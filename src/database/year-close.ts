@@ -11,14 +11,37 @@
 import type { Database } from "bun:sqlite";
 import { enabledAirlines } from "../airlines/registry";
 import { startedYears } from "../airlines/year-starts";
+import type { RecentInstall } from "../types";
+import {
+  type ClosedYear,
+  countedDay,
+  dailyAsClosed,
+  missedClose,
+  planesOfClosed,
+} from "../utils/closed-years";
 import { DAY_CLOSE_WINDOW_SEC } from "../utils/day-counts";
+import type { DailyInstalls } from "../utils/install-rate";
+import { type ListedPlane, lastDayOf } from "../utils/month-account";
+import { requestMemo } from "../utils/ttl-cache";
 import {
   type YearClose,
   type YearFamily,
   type YearPlane,
+  closesYear,
   yearCloseWindow,
+  yearOver,
 } from "../utils/year-account";
-import { getFleetPageData, getMeta, getStarlinkPlanes, getTotalCount, setMeta } from "./database";
+import {
+  getDailyInstalls,
+  getFleetPageData,
+  getInstallsBetween,
+  getInstallsOf,
+  getMeta,
+  getStarlinkPlanes,
+  getTotalCount,
+  setMeta,
+} from "./database";
+import { getDayCounts } from "./day-counts";
 
 const metaKey = (year: number) => `yearClose:${year}`;
 
@@ -78,3 +101,95 @@ export function getYearClose(db: Database, airline: string, year: number): YearC
     return null;
   }
 }
+
+/** The years that are over and whose copy stands for their end, oldest first:
+ * those the year page draws from it. */
+export function closedYears(db: Database, airline: string, nowMs = Date.now()): ClosedYear[] {
+  return requestMemo(db, `closedYears:${airline}`, () => {
+    const over = startedYears(airline).filter((year) => yearOver(year, nowMs));
+    if (over.length === 0) return [];
+    const dayCounts = getDayCounts(db, airline);
+    return over.flatMap((year) => {
+      const close = getYearClose(db, airline, year);
+      if (!closesYear(close, year, dayCounts)) return [];
+      return [{ year, planes: close.planes, tails: new Set(close.planes.map((p) => p.tail)) }];
+    });
+  });
+}
+
+/** getDailyInstalls, with a closed year's days from its copy. */
+export function dailyInstalls(db: Database, airline: string): DailyInstalls[] {
+  const daily = getDailyInstalls(db, airline);
+  const closed = closedYears(db, airline);
+  return closed.length > 0 ? dailyAsClosed(daily, yearPlanes(db, airline), closed) : daily;
+}
+
+/** A month's listings, and the planes its figures are counted from. */
+export interface MonthListings {
+  listings: RecentInstall[];
+  planes: ListedPlane[];
+  /** The month's year, where it is read from that year's copy. */
+  closedYear: number | null;
+  /** Of `listings`, those that no longer count. */
+  left: string[];
+  /** Planes that missed the close of the year they are dated in: for a closed
+   * month those dated in it, which `listings` leaves out; for the month after
+   * the close those it takes in, dated by its first day. */
+  late: string[];
+}
+
+export function monthListings(db: Database, airline: string, month: string): MonthListings {
+  const closed = closedYears(db, airline);
+  const from = `${month}-01`;
+  const to = lastDayOf(month);
+  const dated = getInstallsBetween(db, airline, from, to);
+  const at = closed.findIndex((c) => month.startsWith(`${c.year}-`));
+  if (at >= 0) {
+    const planes = planesOfClosed(closed, at);
+    const inMonth = planes
+      .filter((p) => p.day !== null && p.day >= from && p.day <= to)
+      .sort((a, b) => (a.day ?? "").localeCompare(b.day ?? "") || a.tail.localeCompare(b.tail));
+    const now = new Map(
+      getInstallsOf(
+        db,
+        airline,
+        inMonth.map((p) => p.tail)
+      ).map((r) => [r.TailNumber, r])
+    );
+    const closedYear = closed[at]?.year ?? null;
+    return {
+      listings: inMonth.map((p) => ({
+        airline,
+        TailNumber: p.tail,
+        OperatedBy: "",
+        ...now.get(p.tail),
+        Aircraft: p.aircraft ?? "",
+        DateFound: p.day ?? "",
+      })),
+      planes: (closed[at]?.planes ?? []).map(asListed),
+      closedYear,
+      left: inMonth.map((p) => p.tail).filter((t) => !now.has(t)),
+      late: dated.map((r) => r.TailNumber).filter((t) => !closed[at]?.tails.has(t)),
+    };
+  }
+  const planes = yearPlanes(db, airline);
+  const late = planes.filter((p) => missedClose(p, closed) && countedDay(p, closed) === from);
+  const lateRows = getInstallsOf(
+    db,
+    airline,
+    late.map((p) => p.tail)
+  ).map((r) => ({ ...r, DateFound: from }));
+  return {
+    listings: [...lateRows, ...dated],
+    planes: planes.map((p) => asListed({ ...p, day: countedDay(p, closed) })),
+    closedYear: null,
+    left: [],
+    late: lateRows.map((r) => r.TailNumber),
+  };
+}
+
+const asListed = (p: YearPlane): ListedPlane => ({
+  TailNumber: p.tail,
+  Aircraft: p.aircraft,
+  DateFound: p.day,
+});

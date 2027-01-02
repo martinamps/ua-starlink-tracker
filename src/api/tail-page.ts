@@ -33,13 +33,13 @@ import type {
   TailListingOrigin,
   TailRecord,
 } from "../database/tails";
-import { TAIL_RECENT_DAYS, tailFlightPair } from "../database/tails";
+import { TAIL_RECENT_DAYS, pipelineLead, tailFlightPair } from "../database/tails";
 import type { FleetProgressTailRow } from "../types";
 import { routePlannerPath } from "../utils/airport-renames";
 import { airportTimezone } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
 import { stationPhrase } from "../utils/mod-stations";
-import { unconfirmedNote, wifiPhrase } from "../utils/reported-reason";
+import { awaitingClause, unconfirmedNote, wifiPhrase } from "../utils/reported-reason";
 import { utcToday } from "../utils/sheet-mod-note";
 import { sheetRowDated } from "../utils/sheet-stamp";
 import { siteShowsAircraftNotWifi } from "./check-flight-core";
@@ -70,6 +70,9 @@ export interface TailFlightRow {
   time: string;
   departure_time: number;
 }
+
+/** The fact that dates a plane by the day it joined our list. */
+export const ON_LIST_SINCE = "On our list since";
 
 export interface TailPageModel {
   tail: string;
@@ -245,8 +248,7 @@ const PIPELINE_ANSWER: Record<
   verification_needed: {
     verdict: "Not verified yet",
     tone: "warn",
-    lead: (tail) =>
-      `The community progress sheet lists ${tail} as fitted with Starlink, awaiting verification.`,
+    lead: (tail) => `${awaitingClause(tail)}.`,
     note: "An airline's site can take several days to show a new install; this page changes when the community fleet sheet lists the plane with Starlink, or our own check reads it.",
   },
   scheduled: {
@@ -260,9 +262,8 @@ const PIPELINE_ANSWER: Record<
 /** The pipeline's answer applies where the page would otherwise say "No" or
  * "Not checked yet"; a reported or observed tail keeps its own wording. */
 function pipelineAnswer(r: TailRecord) {
-  return r.pipeline && (r.kind === "other" || r.kind === "unchecked")
-    ? PIPELINE_ANSWER[r.pipeline.state]
-    : null;
+  const state = pipelineLead(r);
+  return state && PIPELINE_ANSWER[state];
 }
 
 /** A hangar note the sheet is sure of leads the answer the same way, wherever
@@ -306,7 +307,8 @@ const someReadStarlink = ({ checks }: TailRecord) =>
 function settledRowNote(r: TailRecord): string {
   const { fleet, listing } = r;
   if (!fleet?.verified_at || !fleet.verified_wifi) return "";
-  const listedSec = listing?.found ? Date.parse(`${listing.found}T00:00:00Z`) / 1000 : Number.NaN;
+  const listedOn = listing?.listed_on ?? listing?.found;
+  const listedSec = listedOn ? Date.parse(`${listedOn}T00:00:00Z`) / 1000 : Number.NaN;
   const reading = `The settled reading below, ${wifiPhrase(fleet.verified_wifi)},`;
   return fleet.verified_at < listedSec
     ? ` ${reading} was made before we saw the listing.`
@@ -491,10 +493,26 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
       : listing.origin === "fit_line"
         ? FIT_LINE_LISTED
         : "from the community fleet sheet";
-    facts.push({
-      label: equipped ? "On our list since" : "Sheet listing first seen",
-      value: `${foundPhrase(found)}, ${by}`,
-    });
+    // A plane our count took in late is dated by that day; its listing's own
+    // day is said beside it, and is the one that dates the listing.
+    const { listed_on, missed_close } = listing;
+    facts.push(
+      equipped
+        ? {
+            label: ON_LIST_SINCE,
+            value: [
+              `${foundPhrase(found)}, ${by}`,
+              listed_on && `first listed ${shortDate(listed_on)}`,
+              missed_close && `not in our count when ${missed_close} closed`,
+            ]
+              .filter(Boolean)
+              .join("; "),
+          }
+        : {
+            label: "Sheet listing first seen",
+            value: `${listed_on ? shortDate(listed_on) : foundPhrase(found)}, ${by}`,
+          }
+    );
   } else if (r.sheetListing && r.kind !== "reported") {
     facts.push({ label: "Community fleet sheet", value: "Lists this plane with Starlink" });
   }
@@ -721,7 +739,7 @@ function siteOnlyEvidence(r: TailRecord, s: SiteOnly): TailFact[] {
     });
   } else if (equipped && listing?.found) {
     facts.push({
-      label: "On our list since",
+      label: ON_LIST_SINCE,
       value: `${shortDate(listing.found)}${listing.foundApprox ? " or earlier" : ""}, ${LISTED_FROM[listing.origin]}`,
     });
   }
@@ -737,7 +755,7 @@ function siteOnlyEvidence(r: TailRecord, s: SiteOnly): TailFact[] {
   }
   if (r.firstFlight) {
     facts.push({
-      label: "First seen flying Starlink",
+      label: s.byType ? "First seen flying Starlink" : "First flight we saw since listing",
       value: `${firstFlightLabel(r.firstFlight)}, ${shortDate(r.firstFlight.departed_at)}`,
     });
   }

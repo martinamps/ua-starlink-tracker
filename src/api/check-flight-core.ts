@@ -10,14 +10,7 @@
  * airport's local date; unmapped airports keep the strict UTC window.
  */
 
-import {
-  AHEAD_SHARES,
-  type AheadNote,
-  noAhead,
-  oldReadNote,
-  oldestRead,
-  yesAhead,
-} from "../airlines/ahead-shares";
+import { type AheadNote, noAhead, oldestRead, yesAhead } from "../airlines/ahead-shares";
 import { type AircraftTiming, SOURCE_ASSIGNMENT_DAYS } from "../airlines/aircraft-timing";
 import {
   CANONICAL_FLIGHT_PERMALINK,
@@ -55,7 +48,7 @@ import {
   restOfDaySentences,
   unansweredLegs,
 } from "../client/flight-answer";
-import type { UnseenFlight } from "../components/check-flight/unseen";
+import type { UnseenFlight, UnseenRoute } from "../components/check-flight/unseen";
 import {
   type AssignmentLogRow,
   type HeldFlightNumbers,
@@ -111,10 +104,12 @@ import {
   oddsFamilies,
   oddsOnDate,
   oddsWithoutPlane,
+  offLegOn,
   partnerInPlaceOfOdds,
   type predictFlight,
   predictLeg,
   predictLegOrFlight,
+  pricedOffRoute,
   soleLeg,
 } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
@@ -161,6 +156,7 @@ import {
   qatarNotOnLeg,
   resolveQatarVerdict,
 } from "./qatar-verdict";
+import { unseenRoute } from "./unseen-route";
 
 // flightDateWindow lives in airport-tz next to its partner matchesLocalDate;
 // re-exported here so check-flight surfaces keep one import site.
@@ -396,9 +392,9 @@ export interface CancelledLeg {
   confirmed: boolean;
 }
 
-/** A plane that the community sheet lists with Starlink and our checks don't
- * confirm: its own page says "Not confirmed" (getUnconfirmedListing), so an
- * answer that names it says so too, never a bare no. */
+/** A plane that a community sheet lists with Starlink and our checks don't
+ * confirm: its own page says "Not confirmed" or "Not verified yet"
+ * (getUnconfirmedListing), so an answer that names it is never a bare no. */
 export interface UnconfirmedPlane {
   tail: string;
   /** Unix seconds of our newest reading of it; null without one. */
@@ -1322,16 +1318,16 @@ export function aheadOf(
   nowSec: number,
   seenAt?: number
 ): AheadNote | null {
-  if (cfg.code !== AHEAD_SHARES.airline) return oldReadNote(scheduleRows(verdict), nowSec, seenAt);
   switch (verdict.kind) {
     case "scheduled":
-      return yesAhead(scheduledFlights(verdict), nowSec, seenAt);
+      return yesAhead(cfg.code, scheduledFlights(verdict), nowSec, seenAt);
     case "fr24":
-      return yesAhead(lookedUpLegs(verdict.starlink), nowSec, seenAt);
+      return yesAhead(cfg.code, lookedUpLegs(verdict.starlink), nowSec, seenAt);
     case "scheduled_no":
-      return noAhead(verdict.flights, nowSec, seenAt);
+      return noAhead(cfg.code, verdict.flights, nowSec, seenAt);
     case "fr24_no":
       return noAhead(
+        cfg.code,
         lookedUpLegs(verdict.segments.filter((s) => s.hasStarlink === false)),
         nowSec,
         seenAt
@@ -1413,7 +1409,7 @@ export async function resolveFlightVerdict(
   // lowered odds expected two, the usual ones five.
   if (verdict.kind !== "prediction" || asked.predict || verdict.planeNamed) return verdict;
   const ask = verdict.leg?.match === "unscoped" ? undefined : asked.leg;
-  const legs = askedLegs(reader, verdict.normalized, ask?.origin, ask?.destination, now);
+  const legs = askedLegs(reader, verdict.normalized, ask?.origin, ask?.destination, now, date);
   return {
     ...verdict,
     ...oddsWithoutPlane(reader, verdict.pred, verdict.normalized, legs, date, now),
@@ -1852,12 +1848,26 @@ async function usualVerdict(
   // priced it. A stubbed predictor pins the per-number path in tests.
   const pricedLeg =
     verdict.kind === "prediction" && !deps.predict
-      ? soleLeg(reader, normalized, leg.origin, leg.destination, now)
+      ? soleLeg(reader, normalized, leg.origin, leg.destination, now, date)
       : null;
   const legPred = pricedLeg
     ? predictLeg(reader, normalized, pricedLeg.origin, pricedLeg.destination, now)
     : null;
   if (pricedLeg && legPred) resolution.pricedLeg = pricedLeg;
+  const gone =
+    verdict.kind === "prediction" && !deps.predict && !legPred
+      ? unseenRoute(cfg, reader, normalized, leg, date, now)
+      : null;
+  if (gone) resolution.unseenRoute = gone;
+  else if (
+    !legPred &&
+    verdict.kind === "prediction" &&
+    !deps.predict &&
+    verdict.pred.n_observations > 0 &&
+    pricedOffRoute(reader, normalized, leg.origin, leg.destination, now)
+  ) {
+    resolution.offRoute = true;
+  }
   // Otherwise the history model is per flight number, so on a through flight
   // whose legs change aircraft it says nothing firm about one leg we couldn't find.
   if (
@@ -1912,7 +1922,8 @@ async function withLegsOfPart(
   return { ...verdict, day: priced };
 }
 
-/** `tail` as an answer names it where its own page says "Not confirmed"; else null. */
+/** `tail` as an answer names it where its own page gives neither a yes nor a no
+ * (reader.getUnconfirmedListing); else null. */
 export function unconfirmedPlane(
   cfg: Pick<AirlineConfig, "verifySite">,
   reader: ScopedReader,
@@ -2084,6 +2095,9 @@ export async function ownPageOdds(
   };
 }
 
+const askedDay = (window: FlightDateWindow): string =>
+  new Date(window.mid * 1000).toISOString().slice(0, 10);
+
 /**
  * A prediction for a date past tomorrow, with the installs expected by then
  * (oddsOnDate). `pricedOn` names the ask the figure came from: the leg asked,
@@ -2106,7 +2120,15 @@ function onItsDate(
   const families =
     pricedOn === "flight"
       ? numberFamilies(reader, verdict.normalized, now)
-      : oddsFamilies(reader, verdict.normalized, pricedOn?.origin, pricedOn?.destination, now);
+      : oddsFamilies(
+          reader,
+          verdict.normalized,
+          pricedOn?.origin,
+          pricedOn?.destination,
+          now,
+          undefined,
+          askedDay(verdict.window)
+        );
   const pred = oddsOnDate(reader, verdict.pred, families, verdict.window.daysOut, now);
   return pred === verdict.pred ? verdict : { ...verdict, pred };
 }
@@ -2125,7 +2147,7 @@ function conversionVerdict(
   asked?: LegQuery
 ): AnsweredVerdict | null {
   const leg = pricedOn === "flight" ? asked : pricedOn;
-  const day = new Date(verdict.window.mid * 1000).toISOString().slice(0, 10);
+  const day = askedDay(verdict.window);
   const conv = oddsConversion(
     reader,
     verdict.normalized,
@@ -2728,6 +2750,10 @@ export interface CompanionLeg {
  * date with a leg of the answer raised that to 59% and took 9% of dated yes
  * pages out of a partial answer they had not earned, for 1% more that read a
  * plain yes with another leg flying.
+ *
+ * Nor one the number is off by the date (offLegOn), as the page's odds leg by
+ * leg say too: a leg left with a move of many numbers was held for weeks
+ * beside one that is still flown.
  */
 export function legsHeldTogether(
   cfg: AirlineConfig,
@@ -2739,8 +2765,11 @@ export function legsHeldTogether(
   const day = Date.parse(`${date}T00:00:00Z`);
   if (Number.isNaN(day) || cfg.code === "QR" || cfg.statementRule) return [];
   const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-  const variants = buildAirlineFlightNumberVariants(cfg, ensureAirlinePrefix(cfg, flightNumber));
+  const number = ensureAirlinePrefix(cfg, flightNumber);
+  const variants = buildAirlineFlightNumberVariants(cfg, number);
   const byDate = new Map<string, Map<string, { origin: string; destination: string }>>();
+  // Each leg as the records spell it: a renamed airport has two codes.
+  const logged = new Map<string, Set<string>>();
   for (const r of reader.getHeldLegDays(
     variants,
     iso(Math.min(day, now * 1000) - TRAILING_WINDOW_DAYS * DAY_MS),
@@ -2749,10 +2778,15 @@ export function legsHeldTogether(
     const origin = normalizeAirportCode(r.departure_airport);
     const destination = normalizeAirportCode(r.arrival_airport);
     if (!origin || !destination || origin === destination) continue;
+    const key = legPairKey({ origin, destination });
     const legs = byDate.get(r.dep_date) ?? new Map();
-    legs.set(legPairKey({ origin, destination }), { origin, destination });
+    legs.set(key, { origin, destination });
     byDate.set(r.dep_date, legs);
+    const pairs = logged.get(key) ?? new Set();
+    logged.set(key, pairs.add(`${r.departure_airport}-${r.arrival_airport}`));
   }
+  const offLeg = (key: string) =>
+    [...(logged.get(key) ?? [])].every((pair) => offLegOn(reader, number, pair, date, now));
   const out = new Map<string, CompanionLeg & { days: number; last: string }>();
   for (const [depDate, legs] of byDate) {
     if (legs.size < 2) continue;
@@ -2768,7 +2802,9 @@ export function legsHeldTogether(
   }
   // Two routings into one airport stand for one leg, and the reader takes the
   // first: the one held beside others on more dates, then the later.
-  return [...out.values()]
+  return [...out.entries()]
+    .filter(([key]) => !offLeg(key))
+    .map(([, leg]) => leg)
     .sort((a, b) => b.days - a.days || b.last.localeCompare(a.last))
     .map(({ origin, destination, heldWith }) => ({ origin, destination, heldWith }));
 }
@@ -3163,7 +3199,7 @@ async function verdictFromRows(
   const predict =
     deps.predict ??
     ((r: ScopedReader, fn: string) =>
-      predictLegOrFlight(r, fn, leg?.origin ?? null, leg?.destination ?? null, now));
+      predictLegOrFlight(r, fn, leg?.origin ?? null, leg?.destination ?? null, now, date));
   const pred = predict(reader, normalized);
   const partnerNote = ownLive ? null : partnerOddsNote(normalized);
   return {
@@ -3448,6 +3484,12 @@ export interface LegResolution {
   multiRoute?: boolean;
   /** The one leg whose own departures priced a prediction (soleLeg), where one did. */
   pricedLeg?: { origin: string; destination: string };
+  /** Set beside a prediction for a route the number hasn't been seen on for a
+   * while: its odds are for the number's other routes, and none of this one's. */
+  unseenRoute?: UnseenRoute;
+  /** Set beside a prediction for any other route the number has no odds of its
+   * own on (pricedOffRoute). */
+  offRoute?: boolean;
   /** The (origin, destination) the answer is about. */
   answered: { origin: string | null; destination: string | null } | null;
   /** What the unscoped engine would have said — telemetry only, never serialized. */
@@ -3735,10 +3777,13 @@ export function legField(verdict: { leg?: LegResolution }): {
     match: LegMatch;
     reason?: UnscopedReason;
     otherLegs: OtherLeg[];
+    not_seen_since?: string;
+    flies_now?: UnseenRoute["flies"];
   };
 } {
   const l = verdict.leg;
   if (!l) return {};
+  const gone = l.unseenRoute;
   return {
     leg: {
       origin: l.origin,
@@ -3746,6 +3791,7 @@ export function legField(verdict: { leg?: LegResolution }): {
       match: l.match,
       ...(l.reason ? { reason: l.reason } : {}),
       otherLegs: l.otherLegs,
+      ...(gone ? { not_seen_since: gone.lastSeen, flies_now: gone.flies } : {}),
     },
   };
 }
@@ -3833,6 +3879,16 @@ export function legOffRoute(verdict: AnsweredVerdict & { leg?: LegResolution }):
 
 const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+const offRouteOdds = (fn: string) =>
+  `these odds go by all ${fn} flights, so they're unsure for this route.`;
+
+/** Under odds for a route that the number has none of its own on (pricedOffRoute). */
+export const offRouteNote = (
+  fn: string,
+  { origin, destination }: { origin: string | null; destination: string | null }
+): string =>
+  `We don't know yet which planes usually fly ${fn} from ${origin} to ${destination}. ${capitalized(offRouteOdds(fn))}`;
+
 /**
  * The one sentence a leg adds to an answer's copy, or "". A prediction stays
  * at flight-number level, so a leg we hold no row for says so rather than
@@ -3850,12 +3906,15 @@ function askedLegNote(verdict: AnsweredVerdict & { leg?: LegResolution }): strin
   if (l.match === "unscoped") return unscopedLegNote(verdict.normalized, l.reason);
   if (verdict.kind === "prediction" || verdict.kind === "no_model") {
     const fn = verdict.normalized;
+    const unsure = verdict.kind === "prediction" && l.offRoute;
     // A figure one leg's own departures priced is that leg's, not the number's.
     const overall = l.pricedLeg
       ? `this estimate is for its ${pairLabel(l.pricedLeg.origin, l.pricedLeg.destination)} leg.`
       : l.multiRoute
         ? `this estimate is for flight ${fn} overall, a through flight whose legs can fly different aircraft, so it's low confidence for any one leg.`
-        : `this estimate is for flight ${fn} overall.`;
+        : unsure
+          ? offRouteOdds(fn)
+          : `this estimate is for flight ${fn} overall.`;
     if (legOffRoute(verdict)) {
       return `We have no ${requestedLeg(l)} for ${fn} on this date; we see it flying ${routeChain(flownLegs(l))}. ${capitalized(overall)}`;
     }
@@ -3863,6 +3922,7 @@ function askedLegNote(verdict: AnsweredVerdict & { leg?: LegResolution }): strin
       return `Your ${requestedLeg(l)} isn't in our assignment data yet; ${overall}`;
     }
     if (l.multiRoute) return capitalized(overall);
+    if (unsure) return offRouteNote(fn, l);
   }
   return otherLegNote(verdict.normalized, l);
 }

@@ -21,6 +21,9 @@ export interface SpeedAnswerInput {
   checkHost?: string | null;
 }
 
+const TOO_SHORT =
+  "That check is too short to reach the link's full speed, so no figure is published from it.";
+
 /** Null where we hold neither our own figure nor a published one. */
 export function speedAnswer(a: SpeedAnswerInput): string | null {
   const page = a.freePageHost ? `https://${a.freePageHost}/is-starlink-free#speed` : null;
@@ -33,8 +36,8 @@ export function speedAnswer(a: SpeedAnswerInput): string | null {
   const check = !a.checkOffered
     ? ""
     : a.checkHost
-      ? ` Passengers on a ${a.shortName} Starlink flight can run the opt-in speed check on ${a.checkHost} from the onboard box that site shows them; that site's own median replaces these figures once enough checks are in.`
-      : ` Passengers on a ${a.shortName} Starlink flight can run this site's opt-in speed check from the onboard box it shows them; the site's own median replaces these figures once enough checks are in.`;
+      ? ` Passengers on a ${a.shortName} Starlink flight can run the opt-in speed check on ${a.checkHost} from the onboard box that site shows them. ${TOO_SHORT}`
+      : ` Passengers on a ${a.shortName} Starlink flight can run this site's opt-in speed check from the onboard box it shows them. ${TOO_SHORT}`;
   const full = page ? ` Full answer: ${page} (each source linked)` : "";
   return `${published} These are others' published figures, not this site's measurements: say whose figure it is and when.${check}${full}`;
 }

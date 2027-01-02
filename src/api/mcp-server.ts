@@ -20,13 +20,19 @@
  *     from registry type rules / subfleet penetration — never UA priors.
  */
 
-import { type AheadNote, datedCount, noScheduleNote } from "../airlines/ahead-shares";
+import {
+  type AheadNote,
+  datedCount,
+  hasAheadShares,
+  noScheduleNote,
+} from "../airlines/ahead-shares";
 import { aircraftName } from "../airlines/aircraft-families";
 import { chartLedTypeSum } from "../airlines/chart-fact";
 import {
   buildAirlineFlightNumberVariants,
   buildFlightLookupVariants,
   detectAirline,
+  detectMarketingCarrier,
   ensureAirlinePrefix,
   inferSubfleet,
   isOperatorsOwnFlight,
@@ -56,7 +62,9 @@ import {
   heldBackCount,
   hubLookupAirlines,
   mcpScopeAirlines,
+  publicAirlines,
   siteForAirline,
+  soldUnder,
   verifierReadsWifi,
   wifiPhaseFamilies,
 } from "../airlines/registry";
@@ -71,6 +79,7 @@ import {
 import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
 import { conversionOddsNote } from "../airlines/type-conversions";
 import { retiredCodeNote, untrackedAirlineInfo } from "../airlines/untracked-airline";
+import { likelyDoubt, listOnlyOf } from "./listed-doubt";
 import {
   qatarOperatedAnswer,
   qatarOperatedTelemetry,
@@ -85,6 +94,12 @@ import {
   restOfDaySentences,
   uncoveredInOrder,
 } from "../client/flight-answer";
+import {
+  type UnseenRoute,
+  oddsIfRight,
+  unseenRouteLead,
+  unseenRouteRest,
+} from "../components/check-flight/unseen";
 import { countSplit, homeHeadline } from "../components/home/headline";
 import { everyLegReadsYes, legReadsYes, shownJoint } from "../components/itinerary-odds";
 import { KINDS_LEAD, aboutEven, kindShares } from "../components/route-compare-copy";
@@ -101,6 +116,8 @@ import {
   shareLabel,
   weekdayName,
 } from "../components/ui/format";
+import { doubtClause } from "../components/ui/listed-doubt";
+import { departureLocalDate } from "../database/assignment-log";
 import type { FlightAssignmentRow } from "../database/database";
 import { type Scope, type ScopedReader, aggregatePenetration } from "../database/reader";
 import { inLookupWindow, lookupWindowPosition, unixNow } from "../database/sql/windows";
@@ -146,6 +163,9 @@ import {
   oddsLeg,
   oddsOnDate,
   oddsWithoutPlane,
+  onlyKnownBeforeMove,
+  outsideType,
+  pairsOnDate,
   partnerInPlaceOfOdds,
   planRoute,
   predictLegOrFlight,
@@ -171,6 +191,7 @@ import {
 import { unusedDateNote } from "../utils/board-date";
 import { article } from "../utils/grammar";
 import { debug, error as logError } from "../utils/logger";
+import { noStarlinkAirspaceSentence } from "../utils/no-starlink-airspace";
 import { isAirportCode, toolCell } from "../utils/outside-text";
 import { denominatorIsPublishable } from "../utils/share-cards";
 import { memoPromise, withRequestMemo } from "../utils/ttl-cache";
@@ -192,6 +213,7 @@ import {
   type UnconfirmedPlane,
   aheadOf,
   answersOtherLeg,
+  cancelledLegsNote,
   cancelledLegsOn,
   cancelledText,
   carrierReader,
@@ -208,6 +230,7 @@ import {
   negativeWifi,
   normalizeAirportCode,
   notListedText,
+  offRouteNote,
   otherLegNote,
   parseLegQuery,
   plannerStoredNo,
@@ -265,8 +288,9 @@ import {
   routeLivePage,
 } from "./mcp-live-page";
 import { type ProbeKind, createSweepWatch, isProbeToolName, sweepCallerKey } from "./mcp-probe";
-import { plannedMoveNote } from "./moved-plan";
+import { baselineNonstop, plannedMoveNote } from "./moved-plan";
 import { type OddsNote, flightOddsNote, routeOddsNote } from "./odds-note";
+import { oddsRest } from "./odds-rest";
 import { planStops } from "./plan-stops";
 import {
   QATAR_PUBLISHED_DAYS_FORWARD,
@@ -279,9 +303,12 @@ import {
   type QatarVerdict,
   addDaysISO,
   qatarA321RouteWords,
+  qatarFittedShares,
   qatarHistoryReason,
   qatarNoDataReason,
+  qatarOftenSwapped,
   qatarRollingRouteWords,
+  qatarRouteNumberWords,
   qatarShortTypeName,
 } from "./qatar-verdict";
 
@@ -500,6 +527,7 @@ function scopeTitle(scope: Scope): string {
 /** Sample flight number for a scope (used in inputSchema descriptions). */
 function exampleFlightNumber(scope: Scope): string {
   if (scope === "ALL") return "UA544";
+  if (soldUnder(scope)) return "AS810";
   return `${scope}${scope === "UA" ? "544" : "1"}`;
 }
 
@@ -513,68 +541,100 @@ function scopeHasPlanner(scope: Scope): boolean {
   return scope !== "ALL" && Boolean(AIRLINES[scope as AirlineCode]?.flightHistoryModel);
 }
 
+/** The blocks soldUnder names, as their hints print them: "AS800-999 and AS1000-1299". */
+const bandHints = (sold: NonNullable<ReturnType<typeof soldUnder>>): string =>
+  listed(sold.bands.flatMap((b) => b.flightNumberHint ?? []));
+
 function buildTools(scope: Scope) {
+  const hub = scope === "ALL";
+  const planner = scopeHasPlanner(scope);
+  const cfg = scopeCfg(scope);
   const carrier = scopeLabel(scope);
+  // The hub's stored planes and schedules are these airlines' alone.
+  const counted = hub ? listed(publicAirlines().map((a) => a.shortName)) : carrier;
   // Adjective form: "tracked airlines flight number" reads as a typo.
-  const carrierAdj = scope === "ALL" ? "tracked-airline" : carrier;
+  const carrierAdj = hub ? "tracked-airline" : carrier;
   const example = exampleFlightNumber(scope);
+  // Hawaiian: its flights are sold under Alaska's code (resolveFlightToolCarrier).
+  const sold = cfg && soldUnder(cfg.code);
   // Operating-carrier codes only resolve on the UA host: the hub matches
   // marketing codes alone, because SkyWest (OO/SKW) flies for several airlines.
-  const prefixHint =
-    scope === "UA"
-      ? " Also accepts operating-carrier codes like SKW5212, OO4680, UAL544."
-      : scope === "ALL"
-        ? " Also accepts ICAO airline codes like UAL544; use the marketing flight number (UA5212, not SKW5212)."
-        : "";
+  // Bare digits name an airline only where the server has one.
+  const flightNumberText = hub
+    ? `Flight number with its airline code, e.g. '${example}'. ICAO codes like UAL544 work too; use the marketing flight number (UA5212, not SKW5212).`
+    : sold
+      ? `Flight number with its code, as on the booking, e.g. '${example}'. ${cfg.shortName}'s flights now carry ${sold.seller.shortName}'s ${sold.seller.iata} code: this server answers ${bandHints(sold)}, and no other ${sold.seller.iata} number is ${cfg.shortName}'s. Digits alone are read as an old ${cfg.iata} number, which no longer finds a flight.`
+      : `Flight number, e.g. '${example}' or just the digits.${scope === "UA" ? " Also accepts operating-carrier codes like SKW5212, OO4680, UAL544." : ""}`;
 
-  // "Not yet verified" only where a check can come: the hub includes United,
-  // and a one-airline scope follows that airline's own check.
-  const listedBut =
-    scope !== "ALL" && !verifierReadsWifi(AIRLINES[scope as AirlineCode])
-      ? "not confirmed"
-      : "not yet verified";
-
-  // As the answer opens: our checks could verify a United plane, no other's.
-  const listedSays =
-    scope === "ALL"
-      ? "PROBABLY or LIKELY YES"
-      : verifierReadsWifi(AIRLINES[scope as AirlineCode])
-        ? "PROBABLY"
-        : "LIKELY YES";
-
-  // What a yes rests on: the hub's airlines differ, and Alaska's and Hawaiian's is the type alone.
-  const yesPlane =
-    scope === "ALL"
-      ? "a plane verified to have Starlink, or of a type whose every aircraft has it"
-      : aircraftOnlySite(AIRLINES[scope as AirlineCode])
-        ? "a plane of a type whose every aircraft has Starlink"
-        : "a plane verified to have Starlink";
-  // Neither names a plane of Alaska's own without Starlink (alaska-verifier.ts).
-  const noPlane =
-    scope !== "ALL" && aircraftOnlySite(AIRLINES[scope as AirlineCode])
-      ? "a Boeing 717, which has no WiFi"
-      : "a plane verified to have other WiFi";
-
+  const stated = hubLookupAirlines().filter((a) => a.statementRule);
   // Hub only: the airlines answered from a statement about one aircraft type.
-  const typeRuled =
-    scope === "ALL"
-      ? hubLookupAirlines()
-          .filter((a) => a.statementRule?.by === "type")
-          .map((a) => a.name)
-          .join(" and ")
-      : "";
+  const typeRuled = hub
+    ? stated
+        .filter((a) => a.statementRule?.by === "type")
+        .map((a) => a.name)
+        .join(" and ")
+    : "";
+
+  const PLANNED = '"Planned, not certain" where such plans often change';
+  // Only United's own server looks a flight's plane up live, and so meets one
+  // that no check of ours has read ("Not sure yet").
+  const UNSETTLED = `"Not confirmed"${hub ? "" : ' or "Not sure yet"'} where our checks don't settle the plane`;
+  // A settled programme says which types have it, and no figure for one number.
+  // Hawaiian's numbers are Alaska's, and answer as they do there.
+  const typesOnly = cfg !== null && !sold && wifiPhaseFamilies(cfg.code) !== null;
+  // Alaska's numbers of Hawaiian's 717s answer "~0%", with no NO beside it.
+  const ONLY_NO = `Only NO${hub || !(planner || typesOnly) ? " or ~0%" : ""} is a no, and a swap can still change any answer.`;
+  const LATER_DATES =
+    "For later dates predict_flight_starlink gives the same odds, but can't take one leg of a multi-leg number.";
+  // What each answer rests on differs by airline: United's planes are checked
+  // one by one, Alaska's and Hawaiian's yes is by type, Qatar's by the type it
+  // schedules, and the hub's by whichever airline the number is.
+  const checkAnswers = hub
+    ? `Returns YES if the assigned plane is verified to have Starlink or is of a type whose every aircraft has it (${PLANNED}), PROBABLY or LIKELY YES if it is listed as Starlink-equipped but not confirmed, NO if the plane or its type has none, ${UNSETTLED}, a probability (for Hawaiian, only the aircraft types that have it) while we hold no assignment (they publish ~2 days out), or, for ${listed(stated.map((a) => a.name))}, what a dated statement says. ${ONLY_NO} For later dates predict_flight_starlink says the same, but takes no airports and doesn't cover those ${stated.length} airlines.`
+    : scope === "QR"
+      ? `Returns YES or NO by the aircraft type scheduled (published ~6 days out), "Maybe" or a share where that type is only partly fitted or not confirmed or often swapped, and for other dates how often the number has flown a fitted type. ${ONLY_NO}`
+      : cfg && !verifierReadsWifi(cfg)
+        ? `Returns YES if the assigned plane is of a type whose every aircraft has Starlink, LIKELY YES if it is listed as Starlink-equipped but not confirmed${hasAheadShares(cfg.code) ? ` (${PLANNED})` : ""}, NO if it is a Boeing 717, which has no WiFi, else ${sold ? "what the number tells: YES for AS800-999, the block of the A330s and A321neos, which all have it, unless we have seen another aircraft on that number, ~0% for AS1000-1299, the block of the interisland 717s, or that we can't tell" : "what the aircraft type tells: often a probability, also for an assigned plane we don't list"}. ${ONLY_NO} Planes are assigned ~2 days out. ${LATER_DATES}`
+        : `Returns YES if the assigned plane is verified to have Starlink (${PLANNED}), PROBABLY if it is listed as Starlink-equipped but not yet verified, NO if it is verified to have none, ${UNSETTLED}, or a probability while we hold no assignment (they publish ~2 days out). ${ONLY_NO} ${LATER_DATES}`;
+
+  const predictAnswers = planner
+    ? "Each figure states the departures it rests on and a confidence: high is no guarantee, and with no departures it is a general estimate, not this flight's. UA1-2999 (mainline) has less Starlink than UA3000-6379 (express); get_fleet_stats has both shares."
+    : hub
+      ? "Each answer says what it rests on: the number's past departures, the aircraft type, or a general estimate where we hold neither. One without a figure is not a no."
+      : "Each answer says what it rests on, such as the aircraft types that fly the number. One without a figure is not a no.";
+  const predictDate = planner
+    ? "Optional YYYY-MM-DD. ALWAYS PASS if known: the answer is then for that day, by its assigned plane if we hold it, else by the odds for that date."
+    : hub
+      ? "Optional YYYY-MM-DD. ALWAYS PASS if known: the answer is then for that day, by its assigned plane if we hold it."
+      : scope === "QR"
+        ? "Not used on this server: check_flight answers for a date."
+        : `Optional YYYY-MM-DD. Pass if known: a plane we hold for that day can decide the answer.${typesOnly ? "" : " Otherwise the odds are the same for any day."}`;
+
+  // Off the planner both route tools give one answer: the nonstop, undated.
+  const UNUSED = "Not used on this server.";
+  const nonstopAnswer =
+    scope === "QR"
+      ? `This server has no route odds for ${carrier}: it says which aircraft types have Starlink.`
+      : `Returns ${carrier} Starlink odds for the NONSTOP route, by the aircraft types that fly it, or says that we have none, which is not a no. No connections and no date.`;
+  const forOneFlight = "For a specific flight, use check_flight with the flight number and date.";
+  // Qatar's line counts its published schedule by aircraft type; it has no odds.
+  const compared = `Compares ${counted}'s nonstop odds, and ${listed(
+    mcpScopeAirlines()
+      .filter((a) => !a.publicInHub)
+      .map((a) => a.shortName)
+  )}'s scheduled aircraft types (~${QATAR_PUBLISHED_DAYS_FORWARD} days)`;
 
   const tools = [
     {
       name: "check_flight",
-      description: `Use when the user asks "does my flight have Starlink/WiFi?" with a specific ${carrierAdj} flight number and date. Returns YES if the published aircraft assignment is ${yesPlane}, ${listedSays} if that plane is listed as Starlink-equipped but ${listedBut}, NO if it is ${noPlane}, or a probability estimate if no assignment exists yet (assignments publish ~2 days out). An assignment can still change through an aircraft swap. For dates further out, call predict_flight_starlink directly — check_flight just falls through to the same estimate with extra latency.`,
+      description: `Use when the user asks "does my flight have Starlink/WiFi?" with a specific ${carrierAdj} flight number and date. ${checkAnswers}`,
       inputSchema: {
         type: "object",
         properties: {
           flight_number: {
             type: "string",
-            description: `Flight number, e.g. '${example}' or just the digits.${prefixHint}`,
-            examples: [example, example.replace(/\D/g, "")],
+            description: flightNumberText,
+            examples: hub || sold ? [example] : [example, example.replace(/\D/g, "")],
           },
           date: {
             type: "string",
@@ -607,7 +667,11 @@ function buildTools(scope: Scope) {
     },
     {
       name: "get_fleet_stats",
-      description: `Use when the user asks "how far along is the Starlink rollout?" or wants overall fleet numbers. Returns ${carrier} Starlink installation counts and percentages across mainline and express fleets, plus a per-aircraft-type breakdown (installed/total per family). Not for per-flight checks — use check_flight for that.`,
+      description: `Use when the user asks "how far along is the Starlink rollout?" or wants overall fleet numbers. Returns how many ${counted} aircraft have Starlink, ${
+        hub
+          ? "airline by airline, with a total of those we count plane by plane. No split by fleet or aircraft type; for any other airline use get_airline_starlink_status."
+          : "by mainline and express and by aircraft type (with Starlink/all), and the share where we can give one."
+      } Not for per-flight checks — use check_flight for that.`,
       inputSchema: {
         type: "object",
         properties: {},
@@ -616,7 +680,7 @@ function buildTools(scope: Scope) {
     },
     {
       name: "list_starlink_aircraft",
-      description: `Use when the user asks about the planes themselves — "which tail numbers have Starlink?", "which aircraft types are equipped?". Returns ${carrier} tail numbers, aircraft types, operators, and install dates (default 50 most recent; pass limit up to 500). Not for finding flights — use search_starlink_flights for that.`,
+      description: `Use when the user asks about the planes themselves — "which tail numbers have Starlink?", "which aircraft types are equipped?". Returns ${counted} aircraft with Starlink: tail number, type, operator and, where we have it, the date we first saw it with Starlink, not its install date (default 50, latest found first; pass limit up to 500). Not for finding flights — use search_starlink_flights for that.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -639,26 +703,20 @@ function buildTools(scope: Scope) {
     },
     {
       name: "predict_flight_starlink",
-      description: `Use when the user asks "will my flight have Starlink?" for a date too far out for a confirmed assignment, or with no date at all. Returns the probability that ${withArticle(carrierAdj)} flight number gets a Starlink plane, from historical observations. Reliability varies: high-confidence (5+ obs) is the most reliable tier but is not a guarantee; low-confidence (0-1 obs) is just the fleet prior.${
-        scope === "UA" || scope === "ALL"
-          ? " UA1-2999 (mainline) has materially lower coverage than UA3000-6379 (express) — call get_fleet_stats for the current split rather than assuming a rate."
-          : ""
-      }`,
+      description: typesOnly
+        ? `Use check_flight instead, for any date: this tool has no odds for ${withArticle(carrierAdj)} flight number, and only says which aircraft types have Starlink. If the user gave no date, pass check_flight one about 10 days ahead: past the ~${QATAR_PUBLISHED_DAYS_FORWARD} published days it answers by the types the number usually flies.`
+        : `Use when the user asks "will my flight have Starlink?" for a date too far out for an assigned plane, or with no date at all. Returns how likely ${withArticle(carrierAdj)} flight number is to get a Starlink plane. ${predictAnswers}`,
       inputSchema: {
         type: "object",
         properties: {
           flight_number: {
             type: "string",
-            description: `Flight number, e.g. '${example}' or just the digits.${prefixHint}`,
+            description: flightNumberText,
             examples: [example],
           },
           date: {
             type: "string",
-            description:
-              "Optional YYYY-MM-DD. ALWAYS PASS if known — the probability is date-agnostic, " +
-              "but when the result is low (<20%) the tool uses this date to look up the actual " +
-              "route and returns a ready-to-run plan_starlink_itinerary call with origin/dest " +
-              "pre-filled, so alternatives can be presented in one turn.",
+            description: predictDate,
             examples: ["2026-06-01"],
           },
         },
@@ -668,18 +726,13 @@ function buildTools(scope: Scope) {
     },
     {
       name: "plan_starlink_itinerary",
-      description:
-        scope === "ALL"
-          ? 'Use when the user asks "what\'s the best way to fly X to Y with Starlink?". ' +
-            "Compares Starlink odds on the route across every tracked airline (nonstop, per-carrier). " +
-            "For multi-stop UA routings, connect to unitedstarlinktracker.com/mcp."
-          : !scopeHasPlanner(scope)
-            ? `Use when the user asks "what's the best way to fly X to Y with Starlink?". Returns ${carrier} Starlink odds for the NONSTOP route, from which aircraft types fly it — no multi-stop search or connection ranking for this airline yet. For a specific flight, use check_flight with the flight number and date.`
-            : 'Use when the user asks "what\'s the best way to fly X to Y with Starlink?" or wants ranked alternatives. ' +
-              "PRIMARY TRAVEL-PLANNING TOOL — multi-stop search (up to 2 stops default, 3 max) ranked by " +
-              "COVERAGE RATIO (expected Starlink hours / total flight hours) so a 92% 1h direct scores the " +
-              "same as a 92% 10h multi-stop. Direct flights always shown first. Returns probability-ranked " +
-              "routings, NOT bookable itineraries — connection timing isn't validated; verify on the airline's site.",
+      description: `Use when the user asks "what's the best way to fly X to Y with Starlink?"${
+        hub
+          ? `. ${compared}; no other airline, and no date. For multi-stop UA routings, connect to unitedstarlinktracker.com/mcp.`
+          : planner
+            ? " or wants ranked alternatives. PRIMARY TRAVEL-PLANNING TOOL — nonstops and connections (up to 2 stops default, 3 max) ranked by COVERAGE RATIO (expected Starlink hours / flying hours), less a small penalty per stop and per hour of the trip; much slower trips are left out. The nonstop, if one is on record, comes first. NOT bookable itineraries: connections go by the times we hold, often a flight's usual ones, so verify them on the airline's site."
+            : `. ${nonstopAnswer} ${forOneFlight}`
+      }`,
       inputSchema: {
         type: "object",
         properties: {
@@ -697,40 +750,44 @@ function buildTools(scope: Scope) {
             type: "integer",
             minimum: 0,
             maximum: 3,
-            description:
-              "Maximum number of connection stops (default 2, max 3). 0=direct only, 1=one connection, etc.",
+            description: planner
+              ? "Maximum number of connection stops (default 2, max 3). 0=direct only, 1=one connection, etc."
+              : UNUSED,
             examples: [1],
           },
           max_results: {
             type: "integer",
             minimum: 1,
             maximum: 20,
-            description:
-              "Maximum number of itineraries with a Starlink-flown flight on every leg (default 8). Up to 3 partial baselines may be appended.",
+            description: planner
+              ? "Maximum number of itineraries with Starlink odds on every leg (default 8). Up to 3 with odds on one leg only may be added."
+              : UNUSED,
             examples: [8],
           },
           date: {
             type: "string",
-            description:
-              "Optional YYYY-MM-DD travel date. When within ~2 days (the aircraft-assignment " +
-              "window), uses confirmed tail assignments for higher accuracy. Beyond that, uses " +
-              "historical prediction only — confirmed assignments don't apply to future dates.",
+            description: planner
+              ? "Optional YYYY-MM-DD travel date. Within ~2 days, uses the planes assigned that day. Beyond that, each flight's odds count the installs expected by then."
+              : UNUSED,
             examples: ["2026-05-20"],
           },
         },
         required: ["origin", "destination"],
         examples: [
           { origin: "SFO", destination: "EWR" },
-          { origin: "ORD", destination: "JAX", date: "2026-05-20", max_stops: 1 },
+          ...(planner
+            ? [{ origin: "ORD", destination: "JAX", date: "2026-05-20", max_stops: 1 }]
+            : []),
         ],
       },
     },
     {
       name: "predict_route_starlink",
-      description:
-        scopeHasPlanner(scope) || scope === "ALL"
-          ? `Use when the user asks "which flights between X and Y have Starlink?" or "what Starlink flights serve airport X?". Single-route lookup: returns ${carrier} flight numbers on a route (or touching an airport) ranked by Starlink probability. ${scope === "ALL" ? "Both origin and destination are required (per-airline route comparison)." : "Pass both origin+destination for a specific route, OR just one to list all Starlink flights from/into an airport."} For trip planning with connections, use plan_starlink_itinerary instead — this tool has no connection logic or coverage-ratio ranking. Empty result = route not served by Starlink planes.`
-          : `Use when the user asks "which flights between X and Y have Starlink?". Returns ${carrier} Starlink odds for a nonstop route, from which aircraft types fly it. Pass both origin and destination. For a specific flight, use check_flight with the flight number and date.`,
+      description: hub
+        ? `Use when the user asks "which airline's flights between X and Y have Starlink?". ${compared}; no other airline, and no data is not a no. Both origin and destination are required. plan_starlink_itinerary gives the same answer.`
+        : planner
+          ? `Use when the user asks "which flights between X and Y have Starlink?" or "what Starlink flights serve airport X?". Single-route lookup: returns ${carrier} flight numbers with their Starlink odds, highest first (a flight seen only once goes last). Pass both origin+destination for a specific route, OR just one to list the flights from/into an airport seen on Starlink planes. For trip planning with connections, use plan_starlink_itinerary instead — this tool adds connections only when the nonstops are unlikely or missing. Empty result = no data, not a no.`
+          : `Use when the user asks "which flights between X and Y have Starlink?". ${nonstopAnswer} Pass both origin and destination. ${forOneFlight}`,
       inputSchema: {
         type: "object",
         properties: {
@@ -748,22 +805,18 @@ function buildTools(scope: Scope) {
             type: "integer",
             minimum: 1,
             maximum: 50,
-            description: "Maximum number of flight numbers to return (default 10).",
+            description: planner
+              ? "Maximum number of flight numbers to return (default 10)."
+              : UNUSED,
             examples: [10],
           },
         },
-        examples: [{ origin: "SFO", destination: "EWR" }, { origin: "ORD" }],
+        examples: [{ origin: "SFO", destination: "EWR" }, ...(planner ? [{ origin: "ORD" }] : [])],
       },
     },
     {
       name: "search_starlink_flights",
-      description:
-        'Use when the user asks "what Starlink flights leave from X tomorrow?" or wants scheduled near-term departures. ' +
-        "Returns flights in the next ~2 days whose currently assigned aircraft is Starlink-equipped (verified or listed) — " +
-        "a published assignment, not a prediction, though an aircraft swap can still change it. " +
-        "Pass at least one of origin or destination (both narrows to a single route). " +
-        "Aircraft assignments aren't published further out, so for later dates use " +
-        "predict_route_starlink or plan_starlink_itinerary instead.",
+      description: `Use when the user asks "what Starlink flights leave from X tomorrow?" or wants scheduled near-term departures. Returns flights in the next ~2 days whose currently assigned aircraft is Starlink-equipped (verified or listed) — a published assignment, not a prediction, though an aircraft swap can still change it. Pass at least one of origin or destination (both narrows to a single route).${hub ? ` Covers ${counted} only.` : ""} An empty list is not a no. Aircraft assignments aren't published further out, so for later dates use ${planner ? "predict_route_starlink or plan_starlink_itinerary" : scope === "QR" ? "check_flight" : "predict_route_starlink"} instead.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -959,6 +1012,17 @@ function resolveFlightToolCarrier(
     pinnedCfg = scopeCfg(reader.scope);
     if (!pinnedCfg) return scopeConfigError(reader.scope);
   }
+  // Hawaiian's server takes the AS number on the booking, and answers it word
+  // for word as Alaska's own config and planes do: a number of the block that
+  // Alaska flies itself is answered for that plane. Any other AS number is refused.
+  const sold = pinnedCfg && soldUnder(pinnedCfg.code);
+  if (
+    sold &&
+    detectMarketingCarrier(flightNumber)?.code === sold.seller.code &&
+    sold.bands.some((b) => b.match(flightNumber))
+  ) {
+    return { cfg: sold.seller, reader: getReader(sold.seller.code) };
+  }
   const decision = decideCarrier(pinnedCfg, flightNumber, { pool });
   if (decision.outcome === "not_tracked") {
     // Single-airline surface: name only the pinned carrier — never list
@@ -969,13 +1033,15 @@ function resolveFlightToolCarrier(
     const operator = decision.pinnedCfg ? null : detectAirline(flightNumber, decision.tracked);
     // The trailing number, read in one pass: a match starts only where its digits do.
     const digits = flightNumber.match(/(?<!\d)\d+$/)?.[0];
-    const text = decision.pinnedCfg
-      ? `This server covers ${decision.pinnedCfg.name} flights (${decision.pinnedCfg.iata} + flight number, e.g. ${decision.pinnedCfg.iata}123). For other carriers, use that airline's tracker or airlinestarlinktracker.com.`
-      : operator && digits
-        ? `${flightNumber} is an operating-carrier code, not the marketing flight number this server looks up. Use the number on the ticket — e.g. ${operator.iata}${digits} if it's sold as ${operator.name}.`
-        : `Airline not tracked. Tracked carriers: ${decision.tracked
-            .map((a) => `${a.iata} (${a.name})`)
-            .join(", ")}. Prefix the flight number with the carrier code, e.g. UA123.`;
+    const text = sold
+      ? `This server covers ${pinnedCfg?.name} flights, which are sold as ${bandHints(sold)} (e.g. ${exampleFlightNumber(reader.scope)}), so it can't tell about any other. ${sold.seller.shortName}'s own flights are on ${siteForAirline(sold.seller.code)?.canonicalHost}; for another airline, use its tracker or airlinestarlinktracker.com.`
+      : decision.pinnedCfg
+        ? `This server covers ${decision.pinnedCfg.name} flights (${decision.pinnedCfg.iata} + flight number, e.g. ${decision.pinnedCfg.iata}123). For other carriers, use that airline's tracker or airlinestarlinktracker.com.`
+        : operator && digits
+          ? `${flightNumber} is an operating-carrier code, not the marketing flight number this server looks up. Use the number on the ticket — e.g. ${operator.iata}${digits} if it's sold as ${operator.name}.`
+          : `Airline not tracked. Tracked carriers: ${decision.tracked
+              .map((a) => `${a.iata} (${a.name})`)
+              .join(", ")}. Prefix the flight number with the carrier code, e.g. UA123.`;
     // The refusal stays word for word; what is known follows it.
     const known = decision.pinnedCfg
       ? retiredCodeNote(flightNumber)
@@ -988,18 +1054,19 @@ function resolveFlightToolCarrier(
   return { cfg: decision.cfg, reader: carrierReader(decision, reader, getReader) };
 }
 
-/** The hub answers an old Hawaiian HA number as Hawaiian's; the note saying
- * which number is sold today follows the answer. A single-airline server
- * refuses another airline's number, and adds the note there itself. */
-function withHubNumberNote(
+/** The hub and Hawaiian's own server answer an old HA number as Hawaiian's;
+ * the note saying which number is sold today follows the answer. Any other
+ * single-airline server refuses such a number, and adds the note there itself. */
+function withRetiredNumberNote(
   result: ToolResult,
   hostReader: ScopedReader,
   args: { flight_number?: unknown }
 ): ToolResult {
-  const note =
-    hostReader.scope === "ALL" && !result.isError && typeof args.flight_number === "string"
-      ? retiredCodeNote(toolFlightInput(args.flight_number))
-      : null;
+  if (result.isError || typeof args.flight_number !== "string") return result;
+  const input = toolFlightInput(args.flight_number);
+  const own = scopeCfg(hostReader.scope);
+  // Digits alone are the airline's own number there, so an old HA one.
+  const note = retiredCodeNote(own ? ensureAirlinePrefix(own, input) : input);
   const last = result.content.at(-1);
   if (!note || !last) return result;
   return {
@@ -1551,6 +1618,14 @@ async function uncheckedLegText(
   ].join("\n\n");
 }
 
+/** The flight page's answer for a route its number hasn't been seen on for a
+ * while, with the tool that answers for the route. */
+const unseenRouteText = (fn: string, r: UnseenRoute, ifRight: number | null): string =>
+  joinSentences(
+    `${unseenRouteLead(fn, r, unixNow())}. ${unseenRouteRest(r, ifRight)}`,
+    `For the flights we do see on ${r.origin} → ${r.destination}, use predict_route_starlink.`
+  );
+
 /**
  * check_flight text for a leg we hold no row for, on a number whose other legs
  * that date we do hold, from our schedule or from the live lookup alone (a
@@ -1606,9 +1681,10 @@ async function unmatchedLegText(
   const source = priced
     ? `the ${priced.origin} → ${priced.destination} leg's history`
     : `${fn}'s history`;
-  const estimate =
-    pred.n_observations > 0
-      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${pred.n_observations} historical obs).${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}`
+  const estimate = leg.unseenRoute
+    ? unseenRouteText(fn, leg.unseenRoute, oddsIfRight(verdict.window.daysOut, pred.probability))
+    : pred.n_observations > 0
+      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${obsCount(pred)}).${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${leg.offRoute ? ` ${offRouteNote(fn, leg)}` : ""}`
       : `For your ${asked} departing on ${date} we hold nothing to answer from and no flight history, so we can't say whether it has Starlink.`;
   return [
     `**${fn} on ${date}**: leg unmatched. We hold no ${asked} for ${fn} departing on ${date}.`,
@@ -1746,7 +1822,7 @@ function seenOnRoute(
       inferSubfleet(cfg, f.flight_number) === fleet
   );
   if (seen.length === 0) return null;
-  const lines = seen.slice(0, ROUTE_ROWS).map((f) => routeFlightLine(cfg, f));
+  const lines = seen.slice(0, ROUTE_ROWS).map((f) => routeFlightLine(cfg, reader, f));
   const more = seen.length - lines.length;
   if (more > 0) lines.push(`  …and ${more} more, none with higher odds`);
   return `${noDepartures(flightNumber, leg)}, so we have no figure for it. The ${fleet} nonstop${seen.length === 1 ? "" : "s"} we do see there, with ${seen.length === 1 ? "its" : "their"} Starlink probability:\n\n${lines.join("\n")}\n\n${CHECK_BOOKING_LEG}`;
@@ -1816,7 +1892,9 @@ export async function renderCheckFlightVerdict(
       ? "Aircraft swaps can happen."
       : "Aircraft swaps can happen, but the assignment is currently firm.";
   const free = freeTermsSentence(cfg.code);
-  const listedLead = saysProbably(cfg, "likely") ? "Probably" : "Likely yes";
+  // United's listed plane stays "Probably" at any distance, with its note.
+  const likelyLead = (ahead: AheadNote | null) =>
+    saysProbably(cfg, "likely") ? "Probably —" : ahead?.unsure ? yesLead(ahead) : "Likely yes —";
   switch (verdict.kind) {
     case "scheduled": {
       // Firm YES: united.com-verified tail. "Probably": the spreadsheet lists
@@ -1855,8 +1933,9 @@ export async function renderCheckFlightVerdict(
             // from a report, and the airline's site can't settle it.
             {
               where: `on our list of Starlink aircraft (listed from a report, not confirmed: ${siteLimit})`,
-              caveat:
-                "The list can lag an install, and the aircraft can still be swapped before departure.",
+              caveat: ahead?.unsure
+                ? "The list can lag an install."
+                : "The list can lag an install, and the aircraft can still be swapped before departure.",
             }
           : {
               where: `tracked as Starlink in the fleet spreadsheet (${unverifiedAgainst})`,
@@ -1864,7 +1943,7 @@ export async function renderCheckFlightVerdict(
             };
       return textResult(
         withLegNote(
-          `${listedLead} — ${legSubject(verdict)} on ${date} is assigned to a tail ${source.where}:\n\n${(verdict.restsOn ? scheduledFlights(verdict) : verdict.unverified).map(renderAssignment).join("\n")}\n\n${firstRead ? `${firstRead} ` : ""}${source.caveat}${ahead ? `\n\n${ahead.note}` : ""}${verdict.restsOn && free ? `\n\n${free}` : ""}`,
+          `${likelyLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to a tail ${source.where}:\n\n${(verdict.restsOn ? scheduledFlights(verdict) : verdict.unverified).map(renderAssignment).join("\n")}\n\n${firstRead ? `${firstRead} ` : ""}${source.caveat}${ahead ? `\n\n${ahead.note}` : ""}${verdict.restsOn && free ? `\n\n${free}` : ""}`,
           verdict
         )
       );
@@ -1954,8 +2033,8 @@ export async function renderCheckFlightVerdict(
           : verdictConfidence(verdict) === "verified"
             ? `${yesLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to a verified Starlink aircraft${via}:`
             : siteLimit
-              ? `Likely yes — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft, not confirmed: ${siteLimit}${via}:`
-              : `${listedLead} — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft not yet verified against ${cfg.verifySite}${via}:`;
+              ? `${likelyLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft, not confirmed: ${siteLimit}${via}:`
+              : `${likelyLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft not yet verified against ${cfg.verifySite}${via}:`;
       return textResult(
         withLegNote(
           [
@@ -2071,7 +2150,18 @@ export async function renderCheckFlightVerdict(
 
       const position = lookupWindowPosition(startOfDay, endOfDay, now);
       const isPast = position === "past";
-      const neverSeen = pred.n_observations === 0 && !isPast && !legOffRoute(verdict);
+      const rest = oddsRest(cfg, reader, pred, now);
+      const neverSeen = pred.n_observations === 0 && !rest && !isPast && !legOffRoute(verdict);
+      const gone = verdict.leg?.unseenRoute;
+      if (gone) {
+        return textResult(
+          joinSentences(
+            `**${normalized} on ${date}**: ${unseenRouteText(normalized, gone, oddsIfRight(verdict.window.daysOut, pred.probability))}`,
+            verdict.fr24Error ? fr24DegradedNote(verdict) : "",
+            cancelledLegsNote(verdict)
+          )
+        );
+      }
       const { origin: from, destination: to } = verdict.leg ?? {};
       const askedLeg = from && to ? { origin: from, destination: to } : undefined;
       const onRoute = neverSeen && askedLeg ? seenOnRoute(cfg, reader, normalized, askedLeg) : null;
@@ -2111,7 +2201,13 @@ export async function renderCheckFlightVerdict(
         // legs are known, and a route lookup would be a second outside read.
         const legsKnown = !!opts.lookedUp && (verdict.unassigned?.usual ?? 0) >= 0.2;
         const routes: RouteEntry[] = legsKnown
-          ? askedLegs(reader, normalized, from, to)
+          ? routesThatDay(
+              reader,
+              normalized,
+              askedLegs(reader, normalized, from, to, now, date),
+              date,
+              now
+            )
           : await lookupFlightRoutes(cfg, reader, normalized, mid, {
               liveAssignments: opts.liveLookup !== false,
               lookedUp: lookupAnswerBehind(opts.lookedUp),
@@ -2123,7 +2219,7 @@ export async function renderCheckFlightVerdict(
           ? [
               routes.find(
                 (r) => r.origin === priced.origin && r.destination === priced.destination
-              ) ?? priced,
+              ) ?? withMoveMinded(reader, normalized, priced, date, now),
             ]
           : routes;
         routeFound = legRoutes.length > 0;
@@ -2137,10 +2233,13 @@ export async function renderCheckFlightVerdict(
 
       // Probability context FIRST, alternatives table LAST. Recency bias: the
       // agent's final impression is "here's the table to present", not "no data".
-      const unseenNote =
-        neverSeen && !routeFound ? ` ${neverSeenNote(cfg, normalized, askedLeg)}` : "";
+      const unseenNote = rest
+        ? ` ${rest}`
+        : neverSeen && !routeFound
+          ? ` ${neverSeenNote(cfg, normalized, askedLeg)}`
+          : "";
       const probLine = withLegNote(
-        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
+        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${obsCount(pred)})` : "(no flight history)"}.${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
         verdict
       );
 
@@ -2298,16 +2397,25 @@ function renderQatarCheckFlight(
  * to the probability number so they don't get mentally merged.
  * e.g. "92% (4 observed departures · medium confidence)" not "92% Likely — 4 obs, medium"
  */
-function confidenceTag(nObs: number, confidence: string): string {
-  return `(${nObs} observed departure${nObs === 1 ? "" : "s"} · ${confidence} confidence)`;
+function confidenceTag(nObs: number, confidence: string, planned = 0): string {
+  const flown = nObs - planned;
+  return `(${flown} observed departure${flown === 1 ? "" : "s"}${planned ? `, ${planned} assigned` : ""} · ${confidence} confidence)`;
 }
+
+/** "14 historical obs", or "1 historical obs, 2 assigned" for a route new to
+ * its number, some of whose flights are still to leave. */
+const obsCount = ({ n_observations: n, n_planned: planned = 0 }: Prediction): string =>
+  `${n - planned} historical obs${planned ? `, ${planned} assigned` : ""}`;
 
 type RouteEntry = {
   origin: string;
   destination: string;
   duration_hours?: number;
-  /** From route history older than the L1 freshness window — may have changed. */
+  /** From route history older than the L1 freshness window, or than a move of
+   * the airline's numbers — may have changed. */
   stale?: boolean;
+  /** FR24 lists a departure on it for the very date asked: so it stands. */
+  listed?: boolean;
 };
 
 // Concurrent requests for the same key await the in-flight fetch instead of
@@ -2372,6 +2480,42 @@ async function datedAssignmentRoutes(
   return out;
 }
 
+/** The route, `stale` where we know the number on it only from before the
+ * airline's move of many numbers. */
+function withMoveMinded(
+  reader: ScopedReader,
+  flightNumber: string,
+  route: RouteEntry,
+  date: string | null,
+  now: number
+): RouteEntry {
+  const pair = `${route.origin}-${route.destination}`;
+  return onlyKnownBeforeMove(reader, flightNumber, pair, date, now)
+    ? { ...route, stale: true }
+    : route;
+}
+
+/** The routes found for a number, as far as it flies them on `date` (null:
+ * today; pairsOnDate). Those listed for that date stand as they are. */
+function routesThatDay(
+  reader: ScopedReader,
+  flightNumber: string,
+  found: readonly RouteEntry[],
+  date: string | null,
+  now: number
+): RouteEntry[] {
+  const byPair = new Map(found.map((r) => [`${r.origin}-${r.destination}`, r]));
+  const flown = pairsOnDate(reader, flightNumber, [...byPair.keys()], date, now);
+  const pairs = found.some((r) => r.listed)
+    ? [...byPair].filter(([pair, r]) => r.listed || flown.includes(pair)).map(([pair]) => pair)
+    : flown;
+  return pairs.map((pair) => {
+    const [origin, destination] = pair.split("-");
+    const route = byPair.get(pair) ?? { origin, destination };
+    return route.listed ? route : withMoveMinded(reader, flightNumber, route, date, now);
+  });
+}
+
 async function lookupFlightRoutes(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -2385,10 +2529,18 @@ async function lookupFlightRoutes(
 ): Promise<RouteEntry[]> {
   const cacheKey = `${uaFlightNumber}:${targetDateUnix ? Math.floor(targetDateUnix / 86400) : "any"}:${opts.liveAssignments ? "live" : "db"}`;
   const now = unixNow();
+  const date =
+    targetDateUnix === undefined
+      ? null
+      : new Date(targetDateUnix * 1000).toISOString().slice(0, 10);
+  // Read against the airline's moves on each ask: what we know of one changes
+  // within the hour an answer is kept.
+  const onDate = (routes: RouteEntry[]) =>
+    routes.length === 0 ? routes : routesThatDay(reader, uaFlightNumber, routes, date, now);
   const cached = routeCache.get(cacheKey, now);
   if (cached) {
     recordRouteLookup(reader.scope, "memory");
-    return cached;
+    return onDate(await cached);
   }
   const variants = buildAirlineFlightNumberVariants(cfg, uaFlightNumber);
   // Set when a guard kept L2 from asking FR24: whatever answers instead is
@@ -2404,7 +2556,7 @@ async function lookupFlightRoutes(
       const dated = await datedAssignmentRoutes(uaFlightNumber, targetDateUnix, now, opts.lookedUp);
       if (dated.length > 0) {
         recordRouteLookup(reader.scope, "assignment");
-        return dated;
+        return dated.map((r) => ({ ...r, listed: true }));
       }
     }
 
@@ -2438,10 +2590,14 @@ async function lookupFlightRoutes(
             );
           }
           recordRouteLookup(reader.scope, "fr24");
+          // It answers with the days around the date too.
           return found.map((r) => ({
             origin: r.origin,
             destination: r.destination,
             duration_hours: r.duration_sec > 0 ? r.duration_sec / 3600 : undefined,
+            listed:
+              departureLocalDate(r.origin, r.departure_time) ===
+              (date ?? departureLocalDate(r.origin, now)),
           }));
         }
       } catch {
@@ -2488,7 +2644,7 @@ async function lookupFlightRoutes(
   routeCache.set(cacheKey, promise, now, (s) =>
     !s.ok ? 0 : s.value.length === 0 || shed ? ROUTE_NEGATIVE_CACHE_TTL : ROUTE_CACHE_TTL
   );
-  return promise;
+  return onDate(await promise);
 }
 
 /**
@@ -2803,7 +2959,8 @@ const HUB_LOOKUP_ONLY = hubLookupAirlines().filter((a) => !a.publicInHub);
 function hubLookupRouteLines(getReader: GetReader, origin: string, destination: string): string[] {
   if (!HUB_LOOKUP_ONLY.some((a) => a.code === "QR")) return [];
   const now = unixNow();
-  const rows = getReader("QR")
+  const reader = getReader("QR");
+  const rows = reader
     .getQatarScheduleByRoute(
       origin,
       destination,
@@ -2815,12 +2972,18 @@ function hubLookupRouteLines(getReader: GetReader, origin: string, destination: 
   const classes = rows.map((r) => qatarEquipmentClass(r.equipment_code));
   const yes = classes.filter((c) => c === "yes").length;
   const rolling = classes.filter((c) => c === "rolling").length;
-  const flights = [...new Set(rows.map((r) => r.flight_number))];
-  const shown = flights.slice(0, 5).join(", ") + (flights.length > 5 ? ", …" : "");
   const rollingWords = qatarRollingRouteWords(rolling);
   const a321Words = qatarA321RouteWords(rows.map((r) => r.equipment_code));
+  const numberWords = qatarRouteNumberWords(
+    rows,
+    qatarFittedShares(reader.getFleetRoster()),
+    qatarOftenSwapped(reader, rows, now)
+  );
+  const airspace = classes.some((c) => c !== "no")
+    ? noStarlinkAirspaceSentence([origin, destination])
+    : "";
   return [
-    `- **Qatar Airways**: ${yes} of ${rows.length} scheduled departures in the next ~${QATAR_PUBLISHED_DAYS_FORWARD} days on Starlink-fitted aircraft types${rollingWords.count}${a321Words.count} (${shown}).${rollingWords.sentence}${a321Words.sentence} Starlink follows the aircraft type, so use check_flight with the QR flight number and date for a per-flight answer.`,
+    `- **Qatar Airways**: ${yes} of ${rows.length} scheduled departures in the next ~${QATAR_PUBLISHED_DAYS_FORWARD} days on Starlink-fitted aircraft types${rollingWords.count}${a321Words.count}.${numberWords}${rollingWords.sentence}${a321Words.sentence}${airspace ? ` ${airspace}` : ""} Starlink follows the aircraft type, so use check_flight with the QR flight number and date for a per-flight answer.`,
   ];
 }
 
@@ -3035,13 +3198,18 @@ async function toolPredictFlightStarlink(
     noteAnswer("unknown");
     return withLivePageNoted(textResult(`**${forPredict}**: ${noOdds}`), livePage);
   }
-  const undated = predictLegOrFlight(reader, forPredict);
+  const undated = predictLegOrFlight(reader, forPredict, null, null, undefined, givenDate);
   const expected =
     daysOut === undefined || daysToProject(daysOut) === 0
       ? undated
-      : oddsOnDate(reader, undated, oddsFamilies(reader, forPredict), daysOut);
+      : oddsOnDate(
+          reader,
+          undated,
+          oddsFamilies(reader, forPredict, null, null, undefined, undefined, givenDate),
+          daysOut
+        );
   // No Starlink aircraft down to fly it that day: lower odds, and why.
-  const legs = givenDate ? askedLegs(reader, forPredict, null, null) : [];
+  const legs = givenDate ? askedLegs(reader, forPredict, null, null, undefined, givenDate) : [];
   const { pred, unassigned }: LegDayOdds<Prediction> = givenDate
     ? oddsWithoutPlane(reader, expected, forPredict, legs, givenDate)
     : { pred: expected };
@@ -3054,11 +3222,14 @@ async function toolPredictFlightStarlink(
   noteAnswer(pred.method === "flight_history_smoothed" ? "estimate" : "fleet_guess");
   recordPrediction(pred, reader.scope);
 
+  const rest = oddsRest(cfg, reader, pred);
   let details: string;
-  if (pred.method !== "flight_history_smoothed") {
+  if (rest) {
+    details = rest;
+  } else if (pred.method !== "flight_history_smoothed") {
     details = neverSeenNote(cfg, forPredict);
   } else {
-    details = sampleLine(pred, oddsLeg(reader, forPredict));
+    details = sampleLine(pred, oddsLeg(reader, forPredict, null, null, undefined, givenDate));
   }
 
   const lowered = unassigned
@@ -3070,7 +3241,7 @@ async function toolPredictFlightStarlink(
 
   // A fleet prior is a share of aircraft, and rounds down as the fleet page does.
   const tracked = pred.method === "flight_history_smoothed" ? Math.max(1, pred.n_observations) : 0;
-  const probLine = `**${forPredict}**: ${flightPct(pred.probability, tracked)} Starlink probability ${pred.method === "flight_history_smoothed" ? confidenceTag(pred.n_observations, pred.confidence) : "(fleet prior)"}. ${details}${partners}${lowered}`;
+  const probLine = `**${forPredict}**: ${flightPct(pred.probability, tracked)} Starlink probability ${pred.method === "flight_history_smoothed" ? confidenceTag(pred.n_observations, pred.confidence, pred.n_planned) : rest ? "(no flight history)" : "(fleet prior)"}. ${details}${partners}${lowered}`;
 
   // Alternatives LAST so it's the agent's final impression (recency bias).
   let altBlock = "";
@@ -3079,7 +3250,7 @@ async function toolPredictFlightStarlink(
     const dateUnix = window ? window.mid : undefined;
     // Lowered odds are for legs we know: nothing to look up.
     const routes = unassigned
-      ? legs
+      ? routesThatDay(reader, forPredict, legs, givenDate, unixNow())
       : await lookupFlightRoutes(cfg, reader, forPredict, dateUnix, {
           liveAssignments: hostReader.scope !== "ALL",
         });
@@ -3363,13 +3534,7 @@ function toolPlanStarlinkItinerary(
   // baseline's own flight isn't named, so it is no reason for the line.
   const hasDirect = itineraries.some((it) => it.via.length === 0);
   const moved = plannedMoveNote(cfg, reader, dateStr || null, itineraries, () =>
-    !hasDirect &&
-    baseline?.flight_number &&
-    !baseline.departed &&
-    planned !== "starlink" &&
-    planned !== "no_starlink"
-      ? [{ flight_number: baseline.flight_number, route: `${orig}-${dest}` }]
-      : []
+    hasDirect ? [] : baselineNonstop(baseline)
   );
   const nonstopLines = [moved, baselineLine].filter(Boolean).join("\n\n");
 
@@ -3446,7 +3611,7 @@ function toolPlanStarlinkItinerary(
       ? legReadsYes(leg)
         ? "Yes, assigned to a verified Starlink aircraft (planes can be swapped)"
         : `${listedPct(leg.probability, leg.n_observations)}, assigned to a verified Starlink aircraft (planes can be swapped)`
-      : `${listedPct(leg.probability, leg.n_observations)} ${confidenceTag(leg.n_observations, leg.confidence)}`;
+      : `${listedPct(leg.probability, leg.n_observations)} ${confidenceTag(leg.n_observations, leg.confidence, leg.n_planned)}`;
     const day = leg.date && dateStr && leg.date !== dateStr ? ` on ${leg.date}` : "";
     const times = `${leg.typical_departure}${leg.typical_arrival ? `–${leg.typical_arrival}` : ""}${day}`;
     const offDay =
@@ -3590,15 +3755,21 @@ const ROUTE_ROWS = 10;
 
 /** One nonstop as the route tool lists it: its odds, and the departures and
  * confidence behind them. */
-function routeFlightLine(cfg: AirlineConfig, f: RouteFlightPrediction): string {
+function routeFlightLine(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  f: RouteFlightPrediction
+): string {
   const pct = listedPct(f.probability, f.n_observations);
   const fleet = inferSubfleet(cfg, f.flight_number);
   const fleetTag = fleet === "mainline" ? "[Mainline]" : "          "; // align columns
   // Distinguish "observed and confirmed 0%" from "unobserved (fleet prior)"
-  const obsNote =
-    f.n_observations === 0
+  const operator = f.n_observations === 0 && outsideType(reader, f.flight_number)?.operator;
+  const obsNote = operator
+    ? `(${operator.name} — none of its planes has Starlink)`
+    : f.n_observations === 0
       ? "(unobserved — fleet prior)"
-      : confidenceTag(f.n_observations, f.confidence);
+      : confidenceTag(f.n_observations, f.confidence, f.n_planned);
   // The route board's "seen once": a diversion or one-off, listed after the regulars.
   const once =
     f.established === false ? "  [seen once this week — may not be a regular nonstop]" : "";
@@ -3666,7 +3837,7 @@ function toolPredictRouteStarlink(
   // probability distribution so MCP-served route predictions are visible.
   recordFlightLookup("mcp", "predicted", shown[0].confidence, reader.scope);
   for (const f of shown) recordPrediction(f, reader.scope);
-  const lines = shown.map((f) => routeFlightLine(cfg, f));
+  const lines = shown.map((f) => routeFlightLine(cfg, reader, f));
 
   const routeDesc =
     result.origin && result.destination
@@ -3981,17 +4152,6 @@ ${lines.join("\n")}`;
   return textResult(text);
 }
 
-/** Whether a listed plane of an airline counts on our list alone (yesBasis). */
-function listOnlyOf(
-  reader: ScopedReader
-): (airline: string | null | undefined, aircraftType: string | null | undefined) => boolean {
-  const unfinished = reader.getUnfinishedTypes();
-  return (airline, aircraftType) => {
-    const cfg = airline ? AIRLINES[airline as AirlineCode] : undefined;
-    return !!cfg && yesBasis(cfg, [aircraftType], unfinished)?.by === "list";
-  };
-}
-
 function toolListStarlinkAircraft(
   reader: ScopedReader,
   args: { fleet?: unknown; limit?: unknown }
@@ -4195,6 +4355,15 @@ function toolSearchStarlinkFlights(
   const shown = flights.slice(0, limit);
 
   noteAnswer(total === 0 ? "empty" : "firm");
+  // Qatar's route tools name aircraft types and no flight or odds; check_flight
+  // answers by the type scheduled, or by the number's past types.
+  const byNumber =
+    reader.scope === "QR"
+      ? `use check_flight with the QR flight number and the date: it answers by the aircraft type Qatar schedules, published ~${QATAR_PUBLISHED_DAYS_FORWARD} days ahead, and further out by the types the number has flown. If you have no flight number, ask for it: this server has no list of a route's flights and no odds by route`
+      : null;
+  const laterDays = byNumber
+    ? `${byNumber}. An empty list here does NOT mean no Starlink.`
+    : "use predict_route_starlink or plan_starlink_itinerary for probability-based planning instead — absence from this tool does NOT mean no Starlink.";
   // From an old schedule a count is a floor and an empty list says nothing:
   // the airport and route pages say when it was read, and so does this.
   const oldRead = reader.getOldScheduleRead(now);
@@ -4216,16 +4385,16 @@ function toolSearchStarlinkFlights(
     }
     if (unfilled) {
       return textResult(
-        `No scheduled Starlink flights found yet for ${routeDesc} ${when}.\n\nNote: planes are assigned to flights only about two days ahead, so the list for ${dated.date} is incomplete or not published yet. For that day, use predict_route_starlink or plan_starlink_itinerary for probability-based planning instead — absence from this tool does NOT mean no Starlink.`
+        `No scheduled Starlink flights found yet for ${routeDesc} ${when}.\n\nNote: planes are assigned to flights only about two days ahead, so the list for ${dated.date} is incomplete or not published yet. For that day, ${laterDays}`
       );
     }
     if (oldRead) {
       return textResult(
-        `${noScheduleNote(`${routeDesc} flights`, oldRead)} So this tool can't say whether any Starlink flights are scheduled ${when}. Use predict_route_starlink or plan_starlink_itinerary for the odds instead.`
+        `${noScheduleNote(`${routeDesc} flights`, oldRead)} So this tool can't say whether any Starlink flights are scheduled ${when}. ${byNumber ? `For one flight, ${byNumber}` : "Use predict_route_starlink or plan_starlink_itinerary for the odds instead"}.`
       );
     }
     return textResult(
-      `No scheduled Starlink flights found for ${routeDesc} ${when}.\n\nNote: this tool only sees published aircraft assignments through ~${dataHorizon}. If you need dates beyond that, use predict_route_starlink or plan_starlink_itinerary for probability-based planning instead — absence from this tool does NOT mean no Starlink.`
+      `No scheduled Starlink flights found for ${routeDesc} ${when}.\n\nNote: this tool only sees published aircraft assignments through ~${dataHorizon}. If you need dates beyond that, ${laterDays}`
     );
   }
 
@@ -4238,7 +4407,7 @@ function toolSearchStarlinkFlights(
     const probably = listedOnly.has(f.tail_number)
       ? ", probably: listed, not yet verified"
       : likely(f.airline, f.aircraft_type)
-        ? ", likely: listed, not confirmed"
+        ? doubtClause(likelyDoubt(f.airline, f, now))
         : "";
     const fn = rowCfg ? marketingFlightNumber(rowCfg, f.flight_number) : f.flight_number;
     const dep = new Date(f.departure_time * 1000).toISOString().slice(0, 16).replace("T", " ");
@@ -4258,8 +4427,8 @@ function toolSearchStarlinkFlights(
       ? `\n\nThis list stops at a departure on ${localDay(last)}; ${total - shown.length} later departures are not shown.${narrower.length > 0 ? ` To see them, pass any of: ${narrower.join(", ")}.` : ""}`
       : "";
   const reach = unfilled
-    ? `Planes are assigned to flights only about two days ahead, so the list for ${dated.date} is still incomplete. For that day's odds, use predict_route_starlink or plan_starlink_itinerary.`
-    : `Schedule data extends through ~${dataHorizon}. For dates beyond that, use predict_route_starlink or plan_starlink_itinerary.`;
+    ? `Planes are assigned to flights only about two days ahead, so the list for ${dated.date} is still incomplete. For ${byNumber ? `that day, ${byNumber}` : "that day's odds, use predict_route_starlink or plan_starlink_itinerary"}.`
+    : `Schedule data extends through ~${dataHorizon}. For dates beyond that, ${byNumber ?? "use predict_route_starlink or plan_starlink_itinerary"}.`;
   return textResult(
     `Found ${total} scheduled Starlink flight${total === 1 ? "" : "s"} for ${routeDesc}${unfilled ? " so far" : ""} (showing ${shown.length}):\n\n${lines.join("\n")}${cut}\n\nScheduled = the currently assigned aircraft is Starlink-equipped (verified or listed); an aircraft swap can still change it. ${oldRead ? `${datedCount("This list may be incomplete", oldRead)} ` : ""}${reach}`
   );
@@ -4382,7 +4551,7 @@ function handleInitialize(
     ].filter((l) => l !== null);
     fleetParagraph =
       scope === "UA"
-        ? `Fleet reality:\n• Express/regional (UA3000-6379): ${expressPct} Starlink\n• Mainline (UA1-2999, 737/787/etc): ${mainlinePct} Starlink\n\n`
+        ? `Fleet reality (share of aircraft, not a flight's odds):\n• Express/regional (UA3000-6379): ${expressPct} Starlink\n• Mainline (UA1-2999, 737/787/etc): ${mainlinePct} Starlink\n\n`
         : lines.length > 0
           ? `Fleet reality (${carrier}):\n${lines.join("\n")}\n\n`
           : "";
@@ -4394,8 +4563,16 @@ function handleInitialize(
       : `Scope: ${carrier} (override of host default via ?scope=${scope}).`;
 
   const planner = scopeHasPlanner(scope);
+  const hub = scope === "ALL";
   // The hub embeds the table too: its UA flight answers run on UA's planner.
-  const embedsAlternatives = planner || scope === "ALL";
+  const embedsAlternatives = planner || hub;
+
+  // The words the answers of this server open with.
+  const certainty = hub
+    ? '"Probably", "Likely", "Planned, not certain", "Maybe" and "Uncertain" are not a firm yes; "Not confirmed" and no data are not a no.'
+    : planner
+      ? '"Probably" and "Planned, not certain" are not a firm yes; "Not confirmed", "Not sure yet" and no data are not a no.'
+      : `${scope === "QR" ? '"Maybe", "Likely" and "Uncertain" are not a firm yes, and "Unlikely" is not a firm no' : scope === "AS" ? '"Likely yes" and "Planned, not certain" are not a firm yes' : '"Likely yes" is not a firm yes'}; no data is not a no.`;
 
   const overrideOptions = VALID_SCOPES.filter((s) => s !== scope).join("|");
   const overrideHint = `To change scope, append \`?scope=${overrideOptions}\` to the connector URL.`;
@@ -4408,22 +4585,27 @@ function handleInitialize(
     serverInfo: mcpServerInfo(scope, hostScope),
     instructions: `${scopeTitle(scope)} Starlink tracker. ${scopeNotice} ${overrideHint}
 
-${fleetParagraph}People who install this connector care about Starlink hours, but not at any cost. When presenting connections, show each option's total time and stops next to the nonstop, and recommend a connection only when the extra time is modest for the Starlink gained. Compare coverage ratio (expected Starlink hours / total hours), not leg percentages. Connections are picked from each flight's usual departure times (route history, not the day's published schedule) — say they should be confirmed on the airline's site before booking.
-
-Tool selection:
-• Routing/tradeoff → plan_starlink_itinerary (${planner ? "multi-stop, coverage ratio" : scope === "ALL" ? "per-airline nonstop comparison" : "nonstop odds by aircraft type"})
-• Specific flight number → check_flight (≤2 days out) or predict_flight_starlink (further out, pass date)
-${scope === "ALL" ? HUB_LOOKUP_INSTRUCTION : ""}• Route without flight number → predict_route_starlink
-• search_starlink_flights = next ~2 days, published assignments only
-• An airline as a whole (does it have Starlink, what it announced, who it is free for) → get_airline_starlink_status
-${
+${fleetParagraph}${
   embedsAlternatives
-    ? `
-⚠️ Low/no Starlink flight: check_flight and predict_flight_starlink EMBED a markdown table of alternatives (route looked up + planItinerary run for you). RENDER THE TABLE — don't summarize it into prose, don't ask which segment (both are shown), don't re-call predict_route_starlink (only finds directs, misses the connections in the table), don't add "download offline" / "use legacy WiFi" / "mobile hotspot" tips (non-responsive — they asked for better FLIGHTS).
+    ? `People who install this connector care about Starlink hours, but not at any cost. When presenting connections${hub ? " (only United answers have them)" : ""}, show each option's total time and stops next to the nonstop, and recommend a connection only when the extra time is modest for the Starlink gained. Compare coverage ratio (expected Starlink hours / flying hours), not leg percentages. Connections go by each flight's usual departure times, or that day's where we hold them — say they should be confirmed on the airline's site before booking.
+
 `
     : ""
-}
-When a tool wraps content in <present_verbatim>...</present_verbatim>, copy that content into your response unchanged. This is a hard constraint, not a suggestion.`,
+}Pass on an answer's own certainty: ${certainty}
+
+Tool selection:
+${planner ? "• Routing/tradeoff → plan_starlink_itinerary (multi-stop, coverage ratio)\n" : ""}• Specific flight number → ${scope === "QR" ? "check_flight at any date: the published aircraft type (~6 days), then the number's past types" : "check_flight (≤2 days out) or predict_flight_starlink (further out, pass date)"}
+${hub ? HUB_LOOKUP_INSTRUCTION : ""}• Route without flight number → predict_route_starlink${planner ? "" : ` (${hub ? "compares airlines' nonstops" : scope === "QR" ? "no odds, only which types have Starlink" : "nonstop only, by aircraft type"}; plan_starlink_itinerary gives the same answer)`}
+• search_starlink_flights = next ~2 days, published assignments only
+• An airline as a whole (does it have Starlink, what it announced, who it is free for) → get_airline_starlink_status${
+      embedsAlternatives
+        ? `
+
+⚠️ Low/no Starlink flight: when a ${hub ? "United " : ""}flight answer includes a markdown table of alternatives, RENDER THE TABLE — don't summarize it into prose, don't ask which segment, don't call another tool for more options, don't add "download offline" / "use legacy WiFi" / "mobile hotspot" tips (non-responsive — they asked for better FLIGHTS).
+
+When a tool wraps content in <present_verbatim>...</present_verbatim>, copy that content into your response unchanged. This is a hard constraint, not a suggestion.`
+        : ""
+    }`,
   });
 }
 
@@ -4662,11 +4844,11 @@ async function runTool(
   switch (tool) {
     case "check_flight": {
       const answer = await toolCheckFlight(reader, getReader, args);
-      return endWithLivePage(withHubNumberNote(answer, reader, args), livePages.get(answer));
+      return endWithLivePage(withRetiredNumberNote(answer, reader, args), livePages.get(answer));
     }
     case "predict_flight_starlink": {
       const answer = await toolPredictFlightStarlink(reader, getReader, args);
-      return endWithLivePage(withHubNumberNote(answer, reader, args), livePages.get(answer));
+      return endWithLivePage(withRetiredNumberNote(answer, reader, args), livePages.get(answer));
     }
     case "predict_route_starlink":
       // A memo of its own: the app gives one to a GET only, and an MCP call is a POST.

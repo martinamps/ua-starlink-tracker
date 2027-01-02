@@ -86,7 +86,7 @@ function notice(config: CheckFlightConfig): void {
 }
 
 /** Keep this flight, and what its answer just said, in this browser. */
-function remember(config: CheckFlightConfig, shown: Shown): void {
+function remember(config: CheckFlightConfig, { headline, ...seen }: Shown): void {
   const keep = () =>
     rememberCheck(
       browserStore(),
@@ -95,13 +95,8 @@ function remember(config: CheckFlightConfig, shown: Shown): void {
         d: config.date,
         o: config.leg?.origin,
         a: config.leg?.destination,
-        h: shown.headline,
-        seen: {
-          tone: shown.tone,
-          firm: shown.firm,
-          tails: shown.tails,
-          ...(shown.odds ? { odds: shown.odds } : {}),
-        },
+        h: headline,
+        seen,
       },
       Math.floor(Date.now() / 1000)
     );
@@ -326,7 +321,12 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
       if (link) link.textContent = (link.textContent ?? "").replace(/^Check/, "See");
       if (note) note.textContent = "for the full answer.";
       const time = el("-time");
-      if (found.row.time && time) time.textContent = found.row.time;
+      if (found.row.time && time) {
+        // Its box stays as wide as it was: without "about" the time is shorter,
+        // and would slip back up a line that it just missed.
+        holdRoom(time, "width", time.getBoundingClientRect().width);
+        time.textContent = found.row.time;
+      }
       if (state) state.textContent = found.row.state;
       openingFits(() => {
         el("-later")?.remove();
@@ -344,7 +344,10 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
           if (caveat && trust) trust.textContent = `${lead}${CHANGE_NOTE}`;
         }
       );
-      rowFits();
+      // Another day's narrower digits: a hair past its box, not a line more.
+      rowFits(() => {
+        if (time) time.style.whiteSpace = "nowrap";
+      });
       view.settle(found.kind);
     })
     .catch(() => {})
@@ -367,17 +370,21 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
 function holdHeight(block?: HTMLElement | null): (...shorten: (() => void)[]) => void {
   if (!block) return () => {};
   const height = block.offsetHeight;
-  const width = innerWidth;
-  block.style.minHeight = `${height}px`;
-  const release = () => {
-    if (innerWidth === width) return;
-    removeEventListener("resize", release);
-    block.style.minHeight = "";
-  };
-  addEventListener("resize", release);
+  holdRoom(block, "minHeight", height);
   return (...shorten) => {
     for (const step of shorten) if (block.offsetHeight > height) step();
   };
+}
+
+function holdRoom(el: HTMLElement, side: "minHeight" | "width", px: number): void {
+  const width = innerWidth;
+  el.style[side] = `${px}px`;
+  const release = () => {
+    if (innerWidth === width) return;
+    removeEventListener("resize", release);
+    el.style[side] = "";
+  };
+  addEventListener("resize", release);
 }
 
 function init(): void {

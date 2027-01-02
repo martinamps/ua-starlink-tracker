@@ -48,6 +48,8 @@ export const FLIGHT_NUMBER_RECORDS: readonly FlightNumberRecord[] = [
   // The sweep sees United's planes without Starlink, and writes no route.
   { table: "adsb_flight_draws", at: "last_seen", scope: "number" },
   { table: "united_fleet", column: "shop_exit_flight", at: "shop_exit_at" },
+  // The government's file, months late: it names a month and no day.
+  { table: "bts_monthly_flights", at: "0", scope: "number" },
   // Kept for good: a row for each flight page the sitemap has listed.
   { table: "flight_page_answers", at: "seen_at" },
   { table: "qatar_schedule", at: "departure_time", scope: "number" },

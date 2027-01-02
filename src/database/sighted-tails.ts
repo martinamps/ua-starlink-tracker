@@ -10,9 +10,9 @@
  * the re-confirmation gate (united-check-budget.ts), so they wait while a
  * listed tail is refused a slot and never take the reserve.
  *
- * The roster leaves such a row out of every count until FR24's list or the
- * sheet names the tail, or it is equipped (roster.ts), so a sighting alone
- * moves no headline.
+ * The roster leaves such a row out of every count until FR24's list names the
+ * tail, the sheet has it on a working tab and it has flown, or it is equipped
+ * (roster.ts), so a sighting alone moves no headline.
  *
  * A row that the sightings alone still hold up goes once they would no longer
  * make it (retireStaleSightedTails): a frame that flew United numbers for a
@@ -26,6 +26,7 @@ import { info } from "../utils/logger";
 import { btsNamedSince, namedByBtsSql } from "./bts-tails";
 import { upsertFleetAircraft } from "./database";
 import { futureTabMetaKey, onFutureTabSql } from "./future-tails";
+import { SHEET_ROLL_STANDS_SEC } from "./roster";
 import { OWN_NUMBERS, SIGHTING_WINDOW_DAYS, sightingWindow } from "./sql/sightings";
 import { unixNow } from "./sql/windows";
 
@@ -101,8 +102,8 @@ export function admitSightedTails(db: Database, airline: string, now = unixNow()
  * seen the tail on any of the airline's flights for SIGHTING_WINDOW_DAYS (a
  * withdrawn one is no sighting), and the row is at least that old. Kept
  * whatever its age: a row FR24's list or the sheet has named (sighting_only
- * cleared), one any list holds (the sheet, its Future tab at a full read
- * inside the window, the progress sheets, a fleet guide), one the newest month
+ * cleared), one any list holds (the sheet's working tabs, its Future tab at a
+ * full read inside the window, the progress sheets, a fleet guide), one the newest month
  * of the government's file names on a partner's United flights, one with any
  * reading of united.com that was not an error, or any verdict; so nothing removed is in a count or holds a reading.
  * The tail's logs stay; a later sighting makes the row again. Returns the
@@ -125,6 +126,8 @@ export function retireStaleSightedTails(db: Database, airline: string, now = uni
          AND NOT ${onFutureTabSql("uf.tail_number", "?4", "?2")}
          AND NOT ${namedByBtsSql("uf.tail_number", airline, "?5")}
          AND NOT EXISTS (SELECT 1 FROM starlink_planes sp WHERE sp.TailNumber = uf.tail_number)
+         AND (uf.sheet_tab_at IS NULL OR uf.sheet_tab_at <
+           (SELECT MAX(sheet_tab_at) FROM united_fleet WHERE airline = ?1) - ${SHEET_ROLL_STANDS_SEC})
          AND NOT EXISTS (SELECT 1 FROM fleet_progress_tails fp WHERE fp.tail = uf.tail_number)
          AND NOT EXISTS (SELECT 1 FROM fleet_guide_tails fg WHERE fg.tail_number = uf.tail_number)
          AND NOT EXISTS (

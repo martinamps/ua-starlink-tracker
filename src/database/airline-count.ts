@@ -20,6 +20,7 @@ import { requestMemo } from "../utils/ttl-cache";
 import {
   type ChartProblem,
   chartCountProblem,
+  chartLostTypeProblem,
   chartRosterProblem,
   chartSuccessionProblem,
   isCalendarDay,
@@ -82,11 +83,11 @@ export function validateChartAgainstRoster(
  * Why a chart just read must not replace the stored one, if anything. While
  * the stored chart can be shown, a chart the pages would refuse (undated, too
  * old, far from the fleet list) or one that can't follow it
- * (chartSuccessionProblem) leaves it standing: Alaska's January chart typed
- * with last year's date would otherwise take the count off every page until
- * Alaska corrected it. Null once the stored chart can't be shown either, its
- * 92 days over or its sizes off our list: then there is nothing to protect,
- * and a wrong refusal here ends by itself.
+ * (chartSuccessionProblem, chartLostTypeProblem) leaves it standing: Alaska's
+ * January chart typed with last year's date would otherwise take the count off
+ * every page until Alaska corrected it. Null once the stored chart can't be
+ * shown either, its 92 days over or its sizes off our list: then there is
+ * nothing to protect, and a wrong refusal here ends by itself.
  */
 export function chartReplacementProblem(
   db: Database,
@@ -97,8 +98,10 @@ export function chartReplacementProblem(
   const kept = boundedChart(db, code, today).chart;
   if (!kept) return null;
   const next = heldToRoster(db, code, chartFromRows(rows, today));
+  const listed = countRoster(tenantProgrammeRoster(db, code), (t) => t.family);
   const problem = next.chart
-    ? chartSuccessionProblem(kept.asOf, mostCounted(db, code, today), next.chart)
+    ? (chartSuccessionProblem(kept.asOf, mostCounted(db, code, today), next.chart) ??
+      chartLostTypeProblem(kept.types, next.chart.types, listed))
     : next.problem;
   return problem && { problem, kept };
 }

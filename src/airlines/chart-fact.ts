@@ -27,12 +27,13 @@ import type { AirlineFactsEntry, AirlineOwnTypeSum, RolloutFact } from "./rollou
 type ChartType = NonNullable<MainlineEvidence["charted"]>["types"][number];
 
 /** A type as the typed chart facts name it, and as the summary does. */
-const CHART_NAMES: Readonly<Record<string, { long: string; short: string }>> = {
+export const CHART_NAMES: Readonly<Record<string, { long: string; short: string }>> = {
   E175: { long: "Embraer 175", short: "E175" },
   A321: { long: "Airbus A321-200neo", short: "A321neo" },
   A330: { long: "Airbus A330", short: "A330" },
   "B737-MAX8": { long: "Boeing 737-8 MAX", short: "737-8 MAX" },
   "B737-MAX9": { long: "Boeing 737-9 MAX", short: "737-9 MAX" },
+  "B737-700": { long: "Boeing 737-700", short: "737-700" },
   "B737-800": { long: "Boeing 737-800", short: "737-800" },
   "B737-900": { long: "Boeing 737-900", short: "737-900" },
   B787: { long: "Boeing 787", short: "787" },
