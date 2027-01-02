@@ -94,7 +94,7 @@ export function PipelineTailChip({
       title={`${sheetTypeName(row.type_code)} · ${pipelinePhrase(row.state, row.mod_location)}`}
       className={cls}
     >
-      {row.tail} {row.mod_location && <span className="opacity-60 ml-1">{row.mod_location}</span>}
+      {row.tail} {row.mod_location && <span className="text-muted ml-1">{row.mod_location}</span>}
     </a>
   );
 }
