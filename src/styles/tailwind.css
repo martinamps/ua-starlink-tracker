@@ -69,6 +69,11 @@
   input[type="search"] {
     appearance: none;
   }
+  /* The calendar icon, and the month it opens, are the browser's own: black on
+     our near-black field until told the page is dark. */
+  input[type="date"] {
+    color-scheme: dark;
+  }
 }
 
 /* Homepage flight pills: thousands per render, so one short class instead of a

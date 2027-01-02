@@ -31,7 +31,11 @@ function FlightCell({ row, board }: { row: RouteFlightRow; board: RouteFlightBoa
       {pill && " "}
       {pill && (
         <div className="mt-1">
-          <Pill tone={assignedTone(row.assignment)}>{pill}</Pill>
+          {/* "Sat Jan 2 · flew on N14524 ✓" on one line pushed the odds past
+              the panel's edge on a phone. */}
+          <Pill tone={assignedTone(row.assignment)} wrap="box">
+            {pill}
+          </Pill>
         </div>
       )}
     </Td>

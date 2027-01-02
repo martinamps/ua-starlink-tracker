@@ -121,6 +121,9 @@ export interface YearAccount {
   left: number;
   /** Planes with no listing date, lit on the last frame. */
   undated: number;
+  /** Planes of 1 January's list whose listing date is that day or later, by
+   * the month of that date, where /install-rate and the tail file count them. */
+  relisted: Array<{ month: string; planes: number }>;
   /** Days a source went unread, with what came in on the last of them. */
   gaps: Array<{ from: number; to: number; listed: number }>;
 }
@@ -182,12 +185,17 @@ export function buildYearAccount(o: {
   const familyOf = new Map((close?.families ?? o.families).map((f) => [f.family, f]));
   const lit: Array<LitPlane & { family: string; body: BodyClass }> = [];
   let undated = 0;
+  const relisted = new Map<string, number>();
   for (const p of close?.planes ?? o.planes) {
     const listed = p.day === null ? null : dayIndex(year, p.day);
     const first = onStart.has(p.tail);
     // A read-back can't place a plane with no date in the year or after it.
     if (!first && basis === "readback" && (listed === null || listed > last)) continue;
     if (!first && listed === null) undated++;
+    if (first && p.day !== null && listed !== null && listed >= 0 && listed <= last) {
+      const month = p.day.slice(0, 7);
+      relisted.set(month, (relisted.get(month) ?? 0) + 1);
+    }
     const family = normalizeAircraftType(p.aircraft);
     lit.push({
       tail: p.tail,
@@ -298,6 +306,9 @@ export function buildYearAccount(o: {
     firsts,
     left: [...onStart].filter((t) => !listed.has(t)).length,
     undated,
+    relisted: [...relisted]
+      .map(([month, planes]) => ({ month, planes }))
+      .sort((a, b) => a.month.localeCompare(b.month)),
     gaps: o.start.gaps
       .map((g) => ({ from: dayIndex(year, g.from), to: dayIndex(year, g.to) }))
       .filter((g) => g.from <= last)

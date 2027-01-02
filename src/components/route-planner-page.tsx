@@ -172,7 +172,7 @@ export default function RoutePlannerPage({
           </form>{" "}
           <p className="text-xs text-muted mt-3 text-center">
             {cfg.flightHistoryModel
-              ? "Nonstops first, then connections by Starlink odds, stops and trip length."
+              ? "Nonstops first, then connections by share of flying time on Starlink, stops and trip length."
               : "Nonstops only, best Starlink odds first."}
           </p>
         </Panel>

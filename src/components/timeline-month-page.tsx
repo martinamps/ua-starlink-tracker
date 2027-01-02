@@ -1,7 +1,13 @@
 import React from "react";
-import { afterCount, aircraftName, aircraftVariantName } from "../airlines/aircraft-families";
+import {
+  afterCount,
+  aircraftName,
+  aircraftVariantName,
+  normalizeAircraftType,
+} from "../airlines/aircraft-families";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
+import { bodyClassOf } from "../database/database";
 import { airportCityWithCode } from "../utils/airport-places";
 import { type MonthAccount, type MonthPace, addMonths } from "../utils/month-account";
 import { PROVIDER_LABEL } from "./fleet/providers";
@@ -193,6 +199,11 @@ export default function TimelineMonthPage({
   const listedTier = listed - a.verified - a.left.length;
   const verifySite = AIRLINES[cfg.code]?.verifySite;
   const batch = a.batchDays.reduce((n, d) => n + d.installs, 0);
+  // A regional jet our own checks found can lack its operator, and is stored
+  // under the airline's name. A partner flies it, whichever one.
+  const express = cfg.subfleets.find((s) => s.key === "express")?.label;
+  const regionalBrand = (aircraft: string) =>
+    bodyClassOf(normalizeAircraftType(aircraft)) === "regional" ? express : undefined;
   const left = new Set(a.left);
 
   return (
@@ -455,7 +466,8 @@ export default function TimelineMonthPage({
           </thead>
           <tbody>
             {a.listings.map((l) => {
-              const operator = operatorLabel(l.OperatedBy, cfg.name);
+              const operator =
+                operatorLabel(l.OperatedBy, cfg.name) ?? regionalBrand(l.Aircraft) ?? cfg.name;
               return (
                 <tr key={l.TailNumber} id={l.TailNumber}>
                   <Td className="text-muted whitespace-nowrap">
@@ -476,7 +488,7 @@ export default function TimelineMonthPage({
                     {aircraftVariantName(l.Aircraft) ?? aircraftName(l.Aircraft)}
                   </Td>
                   <Td optional className="text-muted">
-                    {left.has(l.TailNumber) ? null : (operator ?? cfg.name)}
+                    {left.has(l.TailNumber) ? null : operator}
                   </Td>
                 </tr>
               );

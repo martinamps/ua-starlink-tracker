@@ -17,7 +17,7 @@ import {
   rowMarker,
 } from "../components/route-flights-copy";
 import { EYEBROW_TEXT, TABLE, TABLE_FRAME_EARLY } from "../components/ui/box-classes";
-import { pillStyle, toneColor } from "../components/ui/tone-classes";
+import { PILL_BOX, pillStyle, toneColor } from "../components/ui/tone-classes";
 import { esc } from "./esc";
 import { oddsNoteHtml } from "./odds-note";
 
@@ -62,7 +62,7 @@ function row(r: Row, board: RouteFlightBoard, lazy: boolean): string {
   const pill = assignmentPill(r);
   const next = r.next && nextPlane(r.next);
   const assigned = pill
-    ? `<div class="mt-1"><span class="shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium" style="${pillStyle(toneColor(assignedTone(r.assignment)))}">${esc(pill)}</span></div>`
+    ? `<div class="mt-1"><span class="${PILL_BOX}" style="${pillStyle(toneColor(assignedTone(r.assignment)))}">${esc(pill)}</span></div>`
     : next
       ? `<div class="text-xs text-muted">${esc(next)}</div>`
       : "";

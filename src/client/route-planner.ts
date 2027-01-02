@@ -13,7 +13,7 @@ import {
   shownJoint,
   shownLegProbability,
 } from "../components/itinerary-odds";
-import { onStarlinkPlane, rankGroup } from "../components/route-flights-copy";
+import { flightsWeighed, onStarlinkPlane, rankGroup } from "../components/route-flights-copy";
 import {
   flightLabel,
   formatDuration,
@@ -173,8 +173,7 @@ function renderLeg(leg: Leg): string {
   const label = legReadsYes(leg) ? "Yes" : flightLabel(leg.probability, leg.n_observations);
   const any = leg.flight_number === "(any)";
   const planned = leg.n_planned ?? 0;
-  const seen = leg.n_observations - planned;
-  const checks = `${seen} check${seen === 1 ? "" : "s"}${planned ? `, ${planned} assigned` : ""}${leg.confidence === "low" ? " · low confidence" : ""}`;
+  const checks = `${flightsWeighed(leg.n_observations, planned)}${leg.confidence === "low" ? " · low confidence" : ""}`;
   const basis = any
     ? "We know no flight here that connects. Find one before you count on this trip."
     : leg.confirmed

@@ -469,7 +469,8 @@ interface YearPageProps {
   currentPath?: string;
 }
 
-const monthLabel = (m: YearMonth) => longSourceDate(m.month).split(" ")[0] as string;
+const monthName = (month: string) => longSourceDate(month).split(" ")[0] as string;
+const monthLabel = (m: YearMonth) => monthName(m.month);
 
 export default function TimelineYearPage({
   site,
@@ -486,6 +487,7 @@ export default function TimelineYearPage({
   const excluded =
     cfg.programExclusions?.reason === "not_in_programme" ? cfg.programExclusions : null;
   const on = (at: number) => monthDay(dayAt(a.year, at));
+  const relisted = a.relisted.reduce((n, m) => n + m.planes, 0);
   const Tail = ({ tail }: { tail: string }) => {
     const href = tailHref(site, tail, cfg.code);
     return href ? (
@@ -725,6 +727,8 @@ export default function TimelineYearPage({
             Planes with no Starlink are those in the rollout as it{" "}
             {a.basis === "closed" ? `stood on ${on(a.last)}` : "is today"}, not as it was in
             January.
+            {a.basis === "closed" &&
+              " Other pages count today's rollout, which changes as planes join or leave the fleet and as we correct our list of it."}
           </li>
           {excluded && (
             <li>
@@ -737,6 +741,18 @@ export default function TimelineYearPage({
               {plural(a.left, "plane")} on the list on {on(0)}{" "}
               {a.left === 1 ? "is no longer on it and is" : "are no longer on it and are"} not
               drawn.
+            </li>
+          )}
+          {relisted > 0 && (
+            <li>
+              {plural(relisted, "plane")} on the list on {on(0)}{" "}
+              {relisted === 1 ? "has a listing date" : "have listing dates"} from that day or later,
+              and {relisted === 1 ? "is" : "are"} drawn from the start here. The{" "}
+              <a href="/install-rate" className={LINK}>
+                install pace
+              </a>{" "}
+              page and the file below count {relisted === 1 ? "it" : "them"} in{" "}
+              {listWords(a.relisted.map((m) => `${monthName(m.month)} (${fmt(m.planes)})`))}.
             </li>
           )}
           {a.undated > 0 && (

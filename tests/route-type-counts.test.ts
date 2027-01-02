@@ -35,7 +35,8 @@ const text = async (path: string) => {
     .replace(/<[^>]+>/g, "");
 };
 
-const typeLine = (t: string) => t.match(/(This nonstop flies|These nonstops fly) [^.]*\./)?.[0];
+const typeLine = (t: string) =>
+  t.match(/(This nonstop|These nonstops) (mostly )?(flies|fly) [^.]*\./)?.[0];
 
 function fly(fn: string, tail: string, from: string, to: string, dep: number) {
   logFlightAssignments(
@@ -107,6 +108,51 @@ describe("route page: the types behind a 'none is likely' answer", () => {
     expect(t).toContain("N700UA");
     expect(typeLine(t)).toBeUndefined();
   });
+});
+
+// SFO to EWR, 2 January 2027: three nonstops fly the 777, and the line cut
+// off at four types named a 737-900 that two 757 flights get now and then.
+test("a nonstop's usual type stands before another's second one, and a cut list says so", async () => {
+  const old = db;
+  db = makeFreshDb();
+  const kinds = [
+    "Boeing 757-200",
+    "Boeing 737-900",
+    "Boeing 767-300",
+    "Airbus A319-131",
+    "Airbus A320-232",
+    "Boeing 777-200",
+  ];
+  const tail = (kind: number, i: number) => `N${kind + 1}${i}1UA`;
+  kinds.forEach((aircraftType, kind) => {
+    for (let i = 0; i < 6; i++) {
+      addFleet(db, tail(kind, i), null, { aircraftType, verifiedWifi: "Panasonic" });
+    }
+  });
+  for (let d = 1; d <= 6; d++) {
+    // Two numbers on the 757, each with two second types, before one on the 777.
+    fly("UA1", tail(d > 2 ? 0 : d, d % 6), "SFO", "BOS", now - d * DAY);
+    fly("UA2", tail(d > 2 ? 0 : d + 2, d % 6), "SFO", "BOS", now - d * DAY + HOUR);
+    fly("UA3", tail(5, d % 6), "SFO", "BOS", now - d * DAY + 3 * HOUR);
+  }
+  addFleet(db, "N700UA", "confirmed", {
+    aircraftType: "Boeing 757-200",
+    verifiedWifi: "Starlink",
+  });
+  addPlane(db, "N700UA", "Starlink", { aircraft: "Boeing 757-200" });
+  fly("UA4", "N700UA", "SFO", "IAD", now - DAY);
+  const at = createApp(db);
+  db = old;
+  const res = await at.dispatch(req("/route-planner/SFO/BOS", UA));
+  const line = typeLine(readableText((await res.text()).replace(/<[^>]+>/g, "")));
+  expect(line).toStartWith("These nonstops mostly fly the ");
+  expect(line?.match(/\(\d+ of \d+/g)).toHaveLength(4);
+  const named = (type: string) => line?.indexOf(type) ?? -1;
+  expect(named("777")).toBeGreaterThan(-1);
+  expect(named("757")).toBeGreaterThan(-1);
+  for (const second of ["737-900", "767", "A319"]) {
+    if (named(second) > -1) expect(named("777")).toBeLessThan(named(second));
+  }
 });
 
 describe("the sentence", () => {

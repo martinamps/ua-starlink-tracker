@@ -258,10 +258,10 @@ export const content: AirlineContent = {
               <a href="/route-planner" className={LINK}>
                 route planner
               </a>
-              . It lists nonstops first, then connections by Starlink odds, stops and trip length.
-              Express jets are far likelier to have it than mainline, so a connection on two Express
-              jets can beat a mainline nonstop. Denver to Chicago nonstop is mainline, for example,
-              while Denver to Aspen to Chicago is Express on both legs.
+              . It lists nonstops first, then connections by share of flying time on Starlink, stops
+              and trip length. Express jets are far likelier to have it than mainline, so a
+              connection on two Express jets can beat a mainline nonstop. Denver to Chicago nonstop
+              is mainline, for example, while Denver to Aspen to Chicago is Express on both legs.
             </p>
           ),
         },

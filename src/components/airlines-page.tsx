@@ -1612,6 +1612,7 @@ export function AirlineFactsPage({
       <PageHeader
         title={factsHeadline(entry)}
         figure={leadFigure(entry, today)}
+        answer={entry.wifiNow}
         dek={
           noCheck ? (
             <>
