@@ -170,9 +170,9 @@ describe("a number we have never seen", () => {
     expect(text).not.toContain("predict_route_starlink");
   });
 
-  test("a past date is told only that it has gone", async () => {
+  test("a past date is told that we never saw it, as its page says", async () => {
     const text = await check({ flight_number: "UA2999", date: PAST });
-    expect(text).toContain("This date is in the past");
+    expect(text).toContain("We have never seen UA2999.");
     expect(text).not.toContain("no recent departures");
   });
 

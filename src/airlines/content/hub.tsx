@@ -6,6 +6,7 @@ import {
   completeScope,
   factsCompleteScope,
   factsStage,
+  trackedStage,
 } from "../../components/atoms";
 import { FlightSearchForm } from "../../components/flight-search-form";
 import {
@@ -55,10 +56,20 @@ const AIRSPACE_STUDY =
 const SEOUL_LONDON_REPORT =
   "https://www.headforpoints.com/2026/11/22/starlink-in-flight-wifi-is-amazing-until-you-fly-over-china-or-india/";
 
-/** Airlines at one stage, by the stage the /airlines list shows (factsStage),
- * so this answer never files an airline under a stage its own row doesn't. */
-function namesAt(stage: Stage): string[] {
-  return AIRLINE_FACTS.filter((e: AirlineFactsEntry) => factsStage(e).stage === stage).map((e) => {
+type Rows = readonly PerAirlineStat[] | undefined;
+
+/** An airline's stage as the lists show it: from our count where the page
+ * holds one (trackedStage), else from its dated facts. */
+function stageOf(e: AirlineFactsEntry, rows: Rows): Stage {
+  const cfg = e.trackedCode ? AIRLINES[e.trackedCode] : undefined;
+  const stat = rows?.find((r) => r.code === e.trackedCode);
+  return (cfg && stat ? trackedStage(cfg, stat) : factsStage(e)).stage;
+}
+
+/** Airlines at one stage, by the stage the /airlines list shows, so this
+ * answer never files an airline under a stage its own row doesn't. */
+function namesAt(stage: Stage, rows: Rows): string[] {
+  return AIRLINE_FACTS.filter((e: AirlineFactsEntry) => stageOf(e, rows) === stage).map((e) => {
     const scope =
       stage === "Complete"
         ? (completeScope(e.trackedCode) ?? factsCompleteScope(e.statusLabel))
@@ -77,8 +88,11 @@ function namesAt(stage: Stage): string[] {
  * finished only a dated set of aircraft, with more due ("first eight 787s"), or
  * that has Starlink only on a partner's, fits no part of it and is left to the
  * list below. */
-export function stageLine(entries: readonly AirlineFactsEntry[] = AIRLINE_FACTS): string {
-  const at = (stage: Stage) => entries.filter((e) => factsStage(e).stage === stage);
+export function stageLine(
+  entries: readonly AirlineFactsEntry[] = AIRLINE_FACTS,
+  rows?: Rows
+): string {
+  const at = (stage: Stage) => entries.filter((e) => stageOf(e, rows) === stage);
   const short = (e: AirlineFactsEntry) => e.shortName;
   const done = at("Complete");
   const whole = done.filter(
@@ -367,23 +381,24 @@ export const content: AirlineContent = {
 
   // The airlines most people ask about, by stage: without it the first screen
   // said nothing of Delta or Air France.
-  intro: () => stageLine(),
+  intro: (s) => stageLine(AIRLINE_FACTS, s.perAirline),
 
   Hero: HubHero,
 
   answers: [
     {
       q: "Which airlines have Starlink Wi-Fi?",
-      a: () => (
+      a: (s) => (
         <p>
           {FLYING_COUNT} airlines fly Starlink or are installing it. Finished:{" "}
-          {list(namesAt("Complete"))}.{" "}
-          {namesAt("Mostly done").length > 0 && `Mostly done: ${list(namesAt("Mostly done"))}. `}
-          Installing: {list(namesAt("Installing"))}.{" "}
-          {namesAt("Partner-operated").length > 0 &&
-            `Only on flights a partner airline operates for it: ${list(namesAt("Partner-operated"))}. `}
+          {list(namesAt("Complete", s.perAirline))}.{" "}
+          {namesAt("Mostly done", s.perAirline).length > 0 &&
+            `Mostly done: ${list(namesAt("Mostly done", s.perAirline))}. `}
+          Installing: {list(namesAt("Installing", s.perAirline))}.{" "}
+          {namesAt("Partner-operated", s.perAirline).length > 0 &&
+            `Only on flights a partner airline operates for it: ${list(namesAt("Partner-operated", s.perAirline))}. `}
           Announced, and we hold no report of an aircraft flying with it:{" "}
-          {list(namesAt("Announced"))}. The{" "}
+          {list(namesAt("Announced", s.perAirline))}. The{" "}
           <a href="/airlines" className={LINK}>
             full list
           </a>{" "}

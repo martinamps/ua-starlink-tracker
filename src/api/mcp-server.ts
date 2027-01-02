@@ -41,7 +41,7 @@ import {
   toolFlightInput,
 } from "../airlines/flight-number";
 import { freeLineLimit, freeTermsFor } from "../airlines/free-terms";
-import { partnerOddsNote } from "../airlines/partner-numbers";
+import { isPartnerNumber, partnerOddsNote } from "../airlines/partner-numbers";
 import {
   BY_TYPE_METHOD,
   byTypeSumBasis,
@@ -168,6 +168,7 @@ import {
   pairsOnDate,
   partnerInPlaceOfOdds,
   planRoute,
+  predictLeg,
   predictLegOrFlight,
   predictRoute,
   storedUnreadAircraft,
@@ -176,6 +177,7 @@ import {
   unplacedTripNote,
 } from "../scripts/starlink-predictor";
 import { aircraftTypeText } from "../server/community-wire";
+import { flownLeftOpen, flownTold } from "../server/flown-answer";
 import { isPassengerVerifyAudience } from "../server/passenger-detect";
 import { jsonRpc, mcpMethodNotAllowed } from "../server/respond";
 import type { SpeedFigures } from "../server/speed-check";
@@ -1384,18 +1386,16 @@ async function toolCheckFlight(
               },
             }
           : undefined;
+  const asked = parseLegQuery(
+    typeof args.origin === "string" ? args.origin : null,
+    typeof args.destination === "string" ? args.destination : null
+  );
   const verdict = await resolveFlightVerdict(
     cfg,
     reader,
     flightNumber,
     date,
-    withLeg(
-      baseDeps,
-      parseLegQuery(
-        typeof args.origin === "string" ? args.origin : null,
-        typeof args.destination === "string" ? args.destination : null
-      )
-    )
+    withLeg(baseDeps, asked)
   );
 
   if (verdict.kind === "invalid_date") return invalidDateError();
@@ -1408,6 +1408,18 @@ async function toolCheckFlight(
 
   const t = verdictTelemetry(verdict);
   recordFlightLookup("mcp", t.outcome, t.confidence, reader.scope);
+  // The date is over: the flight's record, as its page tells it, and no odds.
+  const flown = flownTold(cfg, reader, verdict, date, asked, unixNow());
+  if (flown) {
+    recordLegScope("mcp", verdict, cfg.code, mcpClientTags());
+    if (flownLeftOpen(flown) || typeof verdictSummary(verdict).hasStarlink !== "boolean") {
+      noteAnswer("unknown");
+    }
+    return withLivePageNoted(
+      textResult(flown.note),
+      opts.undated ? null : flightLivePage(cfg, reader, verdict.normalized, date, "flown")
+    );
+  }
   // An estimate prints the number's own history, or with none the fleet's
   // share, which its lookup records as no data.
   if (verdict.kind === "prediction" && t.outcome !== "error") {
@@ -1694,7 +1706,9 @@ async function unmatchedLegText(
           `That run's ${later.origin} → ${later.destination} departs ${localDate(later)} local time: check ${fn} with date ${localDate(later)} for that leg.`,
         ]
       : []),
-    verdict.fr24Error ? `${estimate} ${fr24DegradedNote(verdict)}` : estimate,
+    verdict.fr24Error
+      ? `${estimate} ${fr24DegradedNote(verdict, pred.n_observations > 0)}`
+      : estimate,
   ].join("\n\n");
 }
 
@@ -2129,14 +2143,16 @@ export async function renderCheckFlightVerdict(
           withLegNote(
             joinSentences(
               `${normalized} on ${date}: ${said}`,
-              verdict.fr24Error ? fr24DegradedNote(verdict) : "No aircraft is assigned yet"
+              verdict.fr24Error
+                ? fr24DegradedNote(verdict, summary.probability !== null)
+                : "No aircraft is assigned yet"
             ),
             verdict
           )
         );
       }
       const lead = verdict.fr24Error
-        ? `${fr24DegradedNote(verdict)} `
+        ? `${fr24DegradedNote(verdict, summary.probability !== null)} `
         : noModelConfidence(verdict.answer) !== "type" || namesScheduledAircraft(verdict.answer)
           ? ""
           : "no assignment data. ";
@@ -2179,7 +2195,7 @@ export async function renderCheckFlightVerdict(
         : legOffRoute(verdict)
           ? ""
           : isPast
-            ? "This date is in the past; we don't retain historical assignments."
+            ? "This date is in the past: these are the number's usual odds, not a record of what flew."
             : position === "future"
               ? "Aircraft assignment not yet published — that happens ~2 days out. Check again 1-2 days before departure for a firm answer."
               : opts.liveLookup === false
@@ -2733,21 +2749,28 @@ function buildAlternativesBlock(
       });
     } else if (ownFlight) {
       const p = ownFlight.probability;
+      // The number's odds are its flights with the airline's own planes. A leg
+      // none of them flew is a partner's, and they say nothing of it.
+      const partners =
+        isPartnerNumber(ownFlight.flightNumber) &&
+        !predictLeg(reader, ownFlight.flightNumber, r.origin, r.destination);
       rows.push({
         segment,
         flights: ownFlight.flightNumber,
         via: "direct — your flight",
         stops: 0,
         // The headline's rule, so the person's row repeats the headline.
-        starlinkPct: flightPct(p, ownFlight.tracked ?? 1),
-        starlinkH: hours !== null ? approxShare(p, hours, fmtH) : "?",
+        starlinkPct: partners ? "not known" : flightPct(p, ownFlight.tracked ?? 1),
+        starlinkH: partners || hours === null ? "?" : approxShare(p, hours, fmtH),
         totalH,
       });
     } else if (base?.starlink_unseen) {
       notes.push(`${segment}: ${noStarlinkPlaneSeen(cfg.shortName)}`);
     } else if (noNonstop) {
       notes.push(
-        `${segment}: no ${cfg.shortName} nonstop has been observed, so every option connects.`
+        base?.last_flown
+          ? `${segment}: ${base.last_flown.note}`
+          : `${segment}: no ${cfg.shortName} nonstop has been observed, so every option connects.`
       );
     } else if (base?.departed) {
       notes.push(`${segment}: today's nonstops on record were due to leave already.`);
@@ -2991,7 +3014,7 @@ function hubLookupRouteLines(getReader: GetReader, origin: string, destination: 
  * flights first, then the kinds of plane behind it. */
 function comparedLine(r: RouteCompareResult): string {
   const lead = `- **${r.name}**: `;
-  if (r.starlinkUnseen) return `${lead}${r.reason}`;
+  if (r.starlinkUnseen || r.flownMonth) return `${lead}${r.reason}`;
   if (r.kind === "no_data") return `${lead}no route data yet`;
   if (!r.flightsSummary) {
     return `${lead}${routeOdds(r)} Starlink${r.reason ? ` — ${r.reason}` : ""}`;
@@ -3037,11 +3060,13 @@ function formatHubRouteComparison(
 }
 
 /**
- * check_flight's answer on this host when it names the flight's aircraft on
- * `date` (Yes, Likely yes or No), or says it is cancelled, from what we store, with no live lookup made
- * (storedDayDeps); null otherwise. The rows first: a number with no schedule
- * or log row that day names none (getHeldFlightNumbers' rows, read for this
- * number alone), and skips the verdict.
+ * check_flight's answer on this host, from what we store and with no live
+ * lookup made (storedDayDeps), where it rests on the flight's aircraft on
+ * `date` (Yes, Likely yes, No, or the share of the type scheduled), says that
+ * it is cancelled, or tells a date that is over (`over`); null otherwise. The
+ * rows first: a number with no schedule or log row on a day ahead names no
+ * aircraft (getHeldFlightNumbers' rows, read for this number alone), and
+ * skips the verdict.
  */
 async function namedWithoutLookup(
   hostReader: ScopedReader,
@@ -3049,15 +3074,13 @@ async function namedWithoutLookup(
   reader: ScopedReader,
   flightNumber: string,
   date: string
-): Promise<Extract<
-  FlightVerdict,
-  { kind: "scheduled" | "scheduled_no" | "fr24_no" | "cancelled" }
-> | null> {
+): Promise<{ verdict: FlightVerdict; over: boolean } | null> {
   const window = flightDateWindow(date);
   if (!window) return null;
   const variants = buildAirlineFlightNumberVariants(cfg, flightNumber);
   const end = window.queryEnd + THROUGH_SPAN_SEC;
   if (
+    window.daysOut > 0 &&
     reader.getFlightAssignments(variants, window.queryStart, end).length === 0 &&
     reader.getAssignmentHistory(variants, date).length === 0 &&
     reader.getCancelledDepartures(variants, date).length === 0 &&
@@ -3072,12 +3095,20 @@ async function namedWithoutLookup(
     date,
     storedDayDeps(hostReader)
   );
-  return verdict.kind === "scheduled" ||
+  if (verdict.kind === "invalid_date" || verdict.kind === "invalid_flight_number") return null;
+  if (flownTold(cfg, reader, verdict, date, parseLegQuery(null, null), unixNow())) {
+    return { verdict, over: true };
+  }
+  const named =
+    verdict.kind === "scheduled" ||
     verdict.kind === "scheduled_no" ||
+    verdict.kind === "fr24" ||
     verdict.kind === "fr24_no" ||
-    verdict.kind === "cancelled"
-    ? verdict
-    : null;
+    verdict.kind === "cancelled" ||
+    (verdict.kind === "no_model" &&
+      verdict.answer.kind === "penetration" &&
+      verdict.answer.aircraft?.basis === "scheduled");
+  return named ? { verdict, over: false } : null;
 }
 
 async function toolPredictFlightStarlink(
@@ -3133,13 +3164,17 @@ async function toolPredictFlightStarlink(
 
   // No flight-history model → registry-driven answer, same seam as the core.
   const livePage = flightLivePage(cfg, reader, forPredict, givenDate || null);
-  const ownDay = () => namedWithoutLookup(hostReader, cfg, reader, forPredict, givenDate);
+  let day: ReturnType<typeof namedWithoutLookup> | undefined;
+  const ownDay = () => {
+    day ??= namedWithoutLookup(hostReader, cfg, reader, forPredict, givenDate);
+    return day;
+  };
   // Its odds are for a day that the flight runs.
   const offThatDay =
     !cfg.flightHistoryModel &&
     !!givenDate &&
     cancelledLegsOn(cfg, reader, forPredict, givenDate).length > 0 &&
-    (await ownDay())?.kind === "cancelled";
+    (await ownDay())?.verdict.kind === "cancelled";
   // An airline whose yes says what it rests on answers a day by its plane too:
   // odds for a listed plane would differ from check_flight's "Likely yes".
   const byItsPlane = !!aircraftOnlySite(cfg) && !!givenDate && (await ownDay()) !== null;
@@ -3160,27 +3195,29 @@ async function toolPredictFlightStarlink(
   const named = givenDate ? await ownDay() : null;
   if (named) {
     // When the lookup that logged the planes read back was made.
-    const readBackAt = hostReader.scope === "ALL" ? null : readBackSeenAt(named);
-    const day = await toolCheckFlight(
+    const { verdict, over } = named;
+    const readBackAt = hostReader.scope === "ALL" ? null : readBackSeenAt(verdict);
+    const answer = await toolCheckFlight(
       hostReader,
       getReader,
       { flight_number: forPredict, date: givenDate },
-      { stored: readBackAt !== null || named.kind === "cancelled" }
+      { stored: readBackAt !== null || over || verdict.kind === "cancelled" }
     );
-    const lead =
-      named.kind === "cancelled"
-        ? `it ${cancelledClause(named.legs)}, so there are no odds to give for that day.`
+    const lead = over
+      ? "its date is over, so this is what our records hold of it, not odds."
+      : verdict.kind === "cancelled"
+        ? `it ${cancelledClause(verdict.legs)}, so there are no odds to give for that day.`
         : readBackAt !== null
           ? `our last live check of this flight, at ${utcMinute(readBackAt)}, named its aircraft, so this is that day's answer from that check.`
           : "the aircraft is already assigned, so this is that day's answer, as check_flight gives it.";
-    const first = day.content[0];
-    if (!day.isError && first) {
-      day.content[0] = {
+    const first = answer.content[0];
+    if (!answer.isError && first) {
+      answer.content[0] = {
         ...first,
         text: `**${forPredict}** on ${givenDate}: ${lead}\n\n${first.text}`,
       };
     }
-    return day;
+    return answer;
   }
 
   // A date two or more days out counts the installs expected by then, as
@@ -3513,6 +3550,7 @@ function toolPlanStarlinkItinerary(
     ),
   ];
   const nonstopNote = routeOddsNote(cfg, reader, byOdds, orig, dest, dateStr || null)?.text;
+  const lastFlown = baseline?.last_flown?.note;
   const unseenLine = baseline?.starlink_unseen
     ? `**Nonstop** (~${fmtBaseH(baseline.duration_hours)} flying): ${noStarlinkPlaneSeen("United")}`
     : "";
@@ -3524,7 +3562,9 @@ function toolPlanStarlinkItinerary(
         ? `**Occasional nonstop** (${sparseFlight ?? "United nonstop"}, seen only occasionally — it may not operate on the requested date${dayNote}): ${nonstopStats}`
         : hasNonstop
           ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}${dayNote}): ${nonstopStats}`
-          : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
+          : lastFlown
+            ? `**Nonstop not on our record** (${orig}→${dest}, straight-line flying time ~${fmtBaseH(baseline.duration_hours)}): ${lastFlown}`
+            : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
   const lowOdds = baseline?.departed ? null : baseline?.on_date?.note;
   const baselineLine = [unseenLine || baselineOdds, lowOdds, nonstopNote]
     .filter(Boolean)
@@ -3577,10 +3617,12 @@ function toolPlanStarlinkItinerary(
       ? `otherwise advise checking whether the occasional nonstop${sparseFlight ? ` (${sparseFlight})` : ""} operates on the date, else the fastest United connection`
       : hasNonstop
         ? "otherwise advise booking the nonstop — no Starlink routing meaningfully improves odds on mainline-only routes"
-        : `otherwise advise the fastest United connection — ${baseline?.departed ? "today's nonstops on record were due to leave already" : "there is no nonstop to fall back on"}`;
+        : lastFlown
+          ? "otherwise advise checking with United whether that nonstop still flies, else the fastest United connection"
+          : `otherwise advise the fastest United connection — ${baseline?.departed ? "today's nonstops on record were due to leave already" : "there is no nonstop to fall back on"}`;
     const why = empty ? `\n\n${emptyPlanMessage(empty, dest)}` : "";
     return textResult(
-      `${headline}${nonstopLines ? `\n\n${nonstopLines}` : ""}${why}\n\nNo reasonable path through the Starlink route graph connects these airports.${unseenLine ? "" : " This may be a mainline-only route, where fleet-wide coverage is much lower than on express."}\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) ${unseenLine ? "otherwise advise checking with United whether its nonstop runs on the date, else the fastest United connection" : lastResort}.`
+      `${headline}${nonstopLines ? `\n\n${nonstopLines}` : ""}${why}\n\nNo reasonable path through the Starlink route graph connects these airports.${unseenLine || lastFlown ? "" : " This may be a mainline-only route, where fleet-wide coverage is much lower than on express."}\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) ${unseenLine ? "otherwise advise checking with United whether its nonstop runs on the date, else the fastest United connection" : lastResort}.`
     );
   }
 
@@ -3824,7 +3866,7 @@ function toolPredictRouteStarlink(
         { origin: origin.toUpperCase(), destination: destination.toUpperCase() },
       ]);
       return textResult(
-        `No DIRECT Starlink flight on ${origin.toUpperCase()}→${destination.toUpperCase()} — this tool only finds single-route flights. Connection-based alternatives below:\n\n${alt}`
+        `No DIRECT Starlink flight on record for ${origin.toUpperCase()}→${destination.toUpperCase()} — this tool only finds single-route flights. Connection-based alternatives below:\n\n${alt}`
       );
     }
     return textResult(
@@ -3879,18 +3921,26 @@ Probability and confidence are independent: 92% with 4 obs (medium) is a *less c
  * refused as codes that do not exist. No complete, current IATA list is to be
  * had in-repo, so the claim is only what the data shows: no flights on record.
  * Still short-circuits, as a plain answer: fed on, an unseen code made the
- * planner invent positioning legs and the search advise the planner.
+ * planner invent positioning legs and the search advise the planner. An airport
+ * of a pair whose last month we can name (getLastCensusMonth) has its answer.
  */
 export function unseenAirports(
   cfg: AirlineConfig,
   reader: ScopedReader,
-  ...codes: (string | undefined)[]
+  origin?: string,
+  destination?: string
 ): string[] {
   const prefixes = [cfg.iata, cfg.icao, ...cfg.carrierPrefixes];
-  return codes.filter(
+  const unseen = [origin, destination].filter(
     (code): code is string =>
       !!code && AIRPORT_COORDS[code] === undefined && !reader.airlineServesAirports(prefixes, code)
   );
+  const flown =
+    unseen.length > 0 &&
+    origin &&
+    destination &&
+    reader.getLastCensusMonth(origin, destination, unixNow());
+  return flown ? [] : unseen;
 }
 
 function noFlightsOnRecordNote(cfg: AirlineConfig, unseen: readonly string[]): string {

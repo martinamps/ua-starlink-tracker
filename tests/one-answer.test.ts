@@ -457,13 +457,13 @@ describe("a flight that has left", () => {
     expect(f.calendar.title).toBe("Flown: UA403 · N182SY, Starlink not recorded");
   });
 
-  test("an assistant that asks its odds isn't told of a live check or a plan", async () => {
+  test("an assistant that asks its odds is told of the record, not of a live check or a plan", async () => {
     const { text } = await toolSays(UA, "predict_flight_starlink", {
       flight_number: "UA401",
       date: FLOWN,
     });
-    expect(text).toMatch(/\d% Starlink probability/);
-    expect(text).not.toMatch(/live check|is scheduled|is assigned/);
+    expect(text).toContain("We can't confirm which plane flew UA401 on Dec 24");
+    expect(text).not.toMatch(/\d%|live check|is scheduled|is assigned|if the aircraft is swapped/i);
   });
 
   test("a Hawaiian plane still due out isn't told as having flown an Alaska number", async () => {

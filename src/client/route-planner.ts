@@ -95,6 +95,8 @@ interface Itinerary {
 interface Baseline {
   duration_hours?: number;
   duration_source?: "great_circle" | "sparse_history" | string;
+  /** On a great_circle pair that United is known to have flown nonstop: when, in a sentence. */
+  last_flown?: { note: string };
   /** No Starlink plane seen on the nonstop this week: `probability` is no odds of it. */
   starlink_unseen?: boolean;
   probability: number;
@@ -339,8 +341,9 @@ function baselineHtml(b: Baseline | null | undefined, listed: boolean): string {
       : b.established === false
         ? "once this week"
         : "";
-  const said = b.starlink_unseen
-    ? `${esc(noStarlinkPlaneSeen("United"))} Nonstop flying time: ${hours}.`
+  const oddsless = b.starlink_unseen ? noStarlinkPlaneSeen("United") : b.last_flown?.note;
+  const said = oddsless
+    ? `${esc(oddsless)} Nonstop flying time: ${hours}.`
     : b.duration_source === "great_circle"
       ? `No United nonstop on this pair, so every option connects (${hours} straight-line for reference).`
       : b.departed

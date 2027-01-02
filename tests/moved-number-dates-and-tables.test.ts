@@ -494,9 +494,11 @@ describe("a flight that left before the day of the move", () => {
     expect(own.prediction).not.toHaveProperty("new_route_since");
     const any = await jsonOf(app, `/api/check-any-flight?${ask}`, HUB);
     expect(any.probability).toBe(odds(OLD));
-    const said = `${Math.round(odds(OLD) * 100)}% Starlink probability`;
-    expect(await check(date(-1))).toContain(said);
-    expect(await predict({ date: date(-1) })).toContain(said);
+    // The day is over: the assistants are told of its record, and no odds.
+    for (const text of [await check(date(-1)), await predict({ date: date(-1) })]) {
+      expect(text).toContain(`No aircraft on record for ${FN} on `);
+      expect(text).not.toMatch(/\d%/);
+    }
 
     // From the day on, and with no date, they are the new route's as before.
     for (const on of [null, date(0), date(1), date(5)])

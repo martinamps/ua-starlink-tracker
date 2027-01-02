@@ -2137,6 +2137,7 @@ export const SITES: Record<string, SiteConfig> = {
       tailPages: true,
       intentPages: true,
       freePage: true,
+      flownAnswer: true,
       flownReports: true,
       // Departures on the planes we name; the page says which types the
       // chart counts that we can't (api/airport-board.ts, unnamed).

@@ -87,6 +87,18 @@ const NOT_CONFIRMED = (): Schema =>
     "The aircraft in the answer, on any of its legs, that a community sheet lists with Starlink, or as fitted and awaiting verification, and our own checks don't confirm. `hasStarlink` stays `false` for them: don't count on Starlink there. Absent when there are none."
   );
 
+const FLOWN = (): Schema =>
+  obj(
+    {
+      answer: str(
+        "`yes` / `no`: the aircraft last seen on the flight close to departure had Starlink that day, or did not. `assigned_yes` / `assigned_no`: the same aircraft, last seen on it hours before it left. `unconfirmed`: we can't confirm which aircraft flew it. `unknown` / `undated`: we know the aircraft, not its Wi-Fi that day. `every_plane`: every aircraft that flies the number has Starlink, and we can't confirm which one did. `mixed`: the day's legs differ, and `note` tells each. `none`: no aircraft on record. `before_records`: the date is before our records begin. `unknown_number`: we have never seen the number."
+      ),
+      note: str("The same in a few sentences, as the flight's page tells it."),
+    },
+    ["answer", "note"],
+    "Set once the date is over where the flight leaves from: what our stored records say of the aircraft that flew it. Any odds beside it are the number's usual ones, not this flight's. Beside `unconfirmed`, `unknown` and `undated`, `hasStarlink` is `null`. Absent before that, and for airlines whose answers don't come from aircraft records."
+  );
+
 const ODDS_FLIGHTS =
   "Departures the odds rest on: past ones, and on a route the flight number has just got also those still to leave with an aircraft assigned.";
 
@@ -352,6 +364,7 @@ const SCHEMAS: Record<string, Schema> = {
       legs: arr(ref("DayLeg"), PART_LEGS),
       not_confirmed: NOT_CONFIRMED(),
       schedule_read_at: SCHEDULE_READ_AT(),
+      flown: FLOWN(),
       flights: arr(
         ref("CheckFlightFlight"),
         "Starlink-equipped aircraft assigned to the flight; empty when there is none, or none yet."
@@ -423,6 +436,7 @@ const SCHEMAS: Record<string, Schema> = {
       legs: arr(ref("DayLeg"), PART_LEGS),
       not_confirmed: NOT_CONFIRMED(),
       schedule_read_at: SCHEDULE_READ_AT(),
+      flown: FLOWN(),
       flights: arr(ref("AnyFlightLeg")),
       flight_number_note: str("Which number is sold today, for a retired flight-number code."),
     },
@@ -519,6 +533,14 @@ const SCHEMAS: Record<string, Schema> = {
             probability: num(),
             n_observations: int(),
             duration_hours: num(),
+            last_flown: obj(
+              {
+                month: str("The newest month the airline is known to have flown it, as YYYY-MM."),
+                note: str("The same in a few sentences, as the planner's page says it."),
+              },
+              ["month", "note"],
+              "Only where we hold no nonstop this way round but the airline is known to have flown one, and never beside `starlink_unseen`."
+            ),
             starlink_unseen: bool(
               "Only true: a nonstop is on record, and in the past week we saw none of the airline's Starlink aircraft on the pair, either way. `probability` and `expected_starlink_hours` are then the mainline fleet's share, not odds of this nonstop. Aircraft without Starlink may still fly it."
             ),
@@ -676,6 +698,9 @@ const SCHEMAS: Record<string, Schema> = {
             ),
             flightsSummary: str("`flightsAverage` in a sentence; absent with it."),
             reason: str(),
+            flownMonth: str(
+              "Only with `no_data`: the newest month the airline is known to have flown the pair nonstop, as YYYY-MM."
+            ),
             starlinkUnseen: bool(
               "Only true, with `no_data`: the pair has nonstops on record, and none of the airline's Starlink aircraft was seen on it in the past week. `reason` says so."
             ),

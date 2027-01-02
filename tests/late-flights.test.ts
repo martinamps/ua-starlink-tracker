@@ -107,12 +107,12 @@ const page = async () =>
 const ASKS = /Were you on it|It had Starlink/;
 
 describe("a flight thirteen hours late", () => {
-  test("its calendar stays live and its page asks nobody, until it has left", async () => {
+  test("its calendar stays live in its page's words, which asks nobody, until it has left", async () => {
     await poll(entry());
     // 1:28 AM in Houston: the date is over, the plane at the gate until 9:30.
     clock(utc("2026-12-24T07:28:00Z"));
     await poll(entry({ estimated: LEFT }), later);
-    expect(await summary()).toMatch(/^UA5591 IAH→ECP · Starlink ✅ N162SY/);
+    expect(await summary()).toBe("UA5591 IAH→ECP · was assigned a Starlink plane: N162SY");
     let text = await page();
     expect(text).not.toMatch(ASKS);
     expect(text).not.toContain("had a Starlink plane");

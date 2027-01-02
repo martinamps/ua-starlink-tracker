@@ -648,7 +648,10 @@ describe("what a reader sees", () => {
     };
     expect(await said(`/check-flight/${MAIN}/${date(2)}`)).toBe(true);
     expect(await said(`/check-flight/${MAIN}/${date(1)}`)).toBe(false);
-    expect(await said(`/check-flight/${MAIN}/${date(-1)}`)).toBe(false);
+    // Yesterday is over at every airport of the number: its record answers.
+    const flown = readableText(await html(`/check-flight/${MAIN}/${date(-1)}`));
+    expect(flown).toContain(`Did ${MAIN} have Starlink on Dec 22?`);
+    expect(flown).not.toContain("flight numbers to other routes");
     expect(await said(`/check-flight/UA1998/${date(2)}`)).toBe(false);
     db.query("DELETE FROM flight_assignment_log").run();
     seed(null);

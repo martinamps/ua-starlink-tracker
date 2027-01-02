@@ -5,10 +5,13 @@
  * none of them names a plane another would not.
  */
 
+import { datePassed } from "../client/flight-answer";
 import { type AssignmentLogRow, flagReadAt } from "../database/assignment-log";
 import { hasLeft } from "../database/left-departures";
 import { DAY_SEC, unixNow } from "../database/sql/windows";
+import type { ScopedReader } from "../server/context";
 import { toIata } from "../utils/airport-code";
+import { airportTimezone } from "../utils/airport-tz";
 import { flownConfirmed, seenNearDeparture } from "../utils/ics";
 
 /**
@@ -72,6 +75,44 @@ function lastSeen(rows: AssignmentLogRow[]): AssignmentLogRow {
       ? r
       : best
   );
+}
+
+type RouteReader = Pick<ScopedReader, "getFlightRoutePairs">;
+
+/**
+ * Where the flight may leave from on a date: the asked leg's airport, else each
+ * airport on the number's known routes and on its rows of the date. All of
+ * them: a number can have more legs than a page lists, and leave tonight from
+ * an airport that is new to it.
+ */
+export function flightLeavesFrom(
+  reader: RouteReader,
+  lookupVariants: string[],
+  leg: { origin?: string } | undefined,
+  rows: readonly Pick<AssignmentLogRow, "departure_airport">[]
+): string[] {
+  if (leg?.origin) return [leg.origin];
+  const routes = reader.getFlightRoutePairs(lookupVariants, Number.POSITIVE_INFINITY);
+  return [...new Set([...routes, ...rows].map((r) => toIata(r.departure_airport)))];
+}
+
+/**
+ * Has the date ended everywhere the flight may have left from
+ * (flightLeavesFrom)? From then on every surface tells the flight from the
+ * flown record; before it, none does.
+ */
+export function flightDateOver(
+  reader: RouteReader,
+  lookupVariants: string[],
+  { date, daysOut, now }: { date: string; daysOut: number; now: number },
+  leg: { origin?: string } | undefined,
+  rows: readonly Pick<AssignmentLogRow, "departure_airport">[]
+): boolean {
+  if (daysOut > 0) return false;
+  const zones = flightLeavesFrom(reader, lookupVariants, leg, rows).flatMap(
+    (airport) => airportTimezone(airport) ?? []
+  );
+  return datePassed({ date, daysOut, nowSec: now, originZone: zones[0], otherZones: zones });
 }
 
 export interface FlownDepartureRecord {

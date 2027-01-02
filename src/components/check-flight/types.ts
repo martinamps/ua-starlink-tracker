@@ -383,6 +383,9 @@ export interface DatedAnswer {
    * the browser re-check asks the API for the same leg. */
   leg?: { origin?: string; destination?: string };
   body: CheckFlightBody;
+  /** Every airport the flight may leave from on the date (flightLeavesFrom),
+   * so the page's date ends when the calendar's and the APIs' does. */
+  leavesFrom?: string[];
   /** With no leg chosen: the date's legs the answer may not cover (flightDayLegs). */
   dayLegs?: DayLeg[];
   /** A change of aircraft on the answered departure, from our own log. */
@@ -482,6 +485,9 @@ export interface FlownDeparture {
   /** `starlink` is true for a plane that was listed and that no check of ours
    * has verified since (AssignmentLogRow's starlink_unverified). */
   probably?: true;
+  /** `starlink` is true on our list alone, at an airline whose yes says so
+   * (AssignmentLogRow's starlink_listed). */
+  likely?: true;
   /** When we last saw it assigned (unix seconds). */
   lastSeen: number;
   /** Still the assignment close to departure, by the calendar feed's rule,
@@ -519,4 +525,17 @@ export interface FlownAnswer {
   /** Legs of the number that were listed as cancelled that date, beside these.
    * Absent where there are none, and on a page asked about one leg. */
   cancelled?: { origin: string; destination: string; confirmed: boolean }[];
+  /** The one leg the page is asked about, where no row of the date is on it.
+   * `others`: the legs that have some, whose planes say nothing of this one.
+   * `doubtful`: we hold no day on which the number flew this leg beside one of them. */
+  leg?: {
+    asked: string;
+    others: { origin: string; destination: string | null }[];
+    doubtful?: true;
+  };
+  /** Our records follow every plane of the airline that has Starlink, so a
+   * flight without one more likely had a plane without. */
+  likelierWithout?: true;
+  /** No row settles the date, and every plane that can fly the number has Starlink. */
+  every?: true;
 }

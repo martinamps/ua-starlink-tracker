@@ -18,6 +18,7 @@ import {
   ensureAirlinePrefix,
 } from "../airlines/flight-number";
 import type { AirlineConfig, SiteConfig } from "../airlines/registry";
+import { aircraftOnlySite } from "../airlines/starlink-basis";
 import {
   type AnsweredLeg,
   type CancelledLeg,
@@ -52,11 +53,18 @@ import {
   yesLegs,
 } from "../api/check-flight-core";
 import { resolveTailVerdict } from "../api/flight-verdict";
-import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
+import { flightDateOver, flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
 import { legOddsOn, pricedLegs, withRowOdds } from "../api/leg-odds";
 import { listOnlyTailOf, listedDoubtOf } from "../api/listed-doubt";
 import { oddsRest } from "../api/odds-rest";
-import { type DayLeg, legOddsRows, oddsBasis, uncoveredInOrder } from "../client/flight-answer";
+import {
+  type DayLeg,
+  afterShare,
+  countOwner,
+  legOddsRows,
+  oddsBasis,
+  uncoveredInOrder,
+} from "../client/flight-answer";
 import {
   oddsIfRight,
   unseenLead,
@@ -74,7 +82,11 @@ import { hasLeft } from "../database/left-departures";
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
 import { unassignedAnswer, unassignedNote } from "../outlook/unassigned-odds";
-import { isPartnerAnswer } from "../scripts/starlink-predictor";
+import {
+  describeCarrierPrediction,
+  isPartnerAnswer,
+  namesScheduledAircraft,
+} from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import {
   type FlightDateWindow,
@@ -93,6 +105,7 @@ import {
   entryKey,
   flownConfirmed,
   flownFeedState,
+  lastSight,
   legRows,
   watchFeedEnabled,
   watchFeedState,
@@ -169,7 +182,7 @@ const oneDeparture = (a: AssignmentLogRow, b: AssignmentLogRow) =>
  * a departure's destination changed, the row seen last says where it goes, and
  * the planes seen on it before stay in its history.
  */
-function heldOf(
+export function heldOf(
   asked: LegParse,
   history: readonly AssignmentLogRow[],
   cancelled: CancelledLeg[]
@@ -358,6 +371,30 @@ function saidOfNumber(fn: string, s: VerdictSummary): SaidInstead {
     : undefined;
 }
 
+/** A share of the planes that can fly the number, or a plane that the airline's
+ * own count leaves out: the reason on the flight's page, never "no history". */
+function saidOfTypes(
+  cfg: AirlineConfig,
+  verdict: Extract<FlightVerdict, { kind: "no_model" }>,
+  date: string,
+  now: number
+): Extract<WatchVerdict, { state: "prediction" }>["said"] {
+  const { probability, airlineCount: count } = verdictSummary(verdict);
+  const whose = count && countOwner({ airline: count.airline, as_of: count.asOf }, now);
+  return {
+    ...(count && probability === 0
+      ? {
+          title:
+            count.connected > 0
+              ? `Not yet, by ${whose}`
+              : `Not yet: ${whose} has no ${count.aircraft} connected`,
+        }
+      : {}),
+    line: afterShare(describeCarrierPrediction(cfg, verdict.answer, { date })),
+    ...(namesScheduledAircraft(verdict.answer) ? { plane: true as const } : {}),
+  };
+}
+
 const NONE: WatchVerdict = { state: "none", message: null };
 
 /**
@@ -443,11 +480,11 @@ function calendarResponse(ctx: RequestContext, body: string, key: string, cache:
 
 /** The rows, with a plane that our list alone counts marked, so that a flight
  * that was "likely" before it left is not a plain yes afterwards. */
-function withListedOnly(
+export function withListedOnly(
   cfg: AirlineConfig,
   reader: ScopedReader,
-  rows: AssignmentLogRow[]
-): AssignmentLogRow[] {
+  rows: readonly AssignmentLogRow[]
+): readonly AssignmentLogRow[] {
   const listOnly = listOnlyTailOf(cfg, reader);
   return rows.map((r) =>
     r.starlink === 1 && listOnly(r.tail_number) ? { ...r, starlink_listed: true as const } : r
@@ -486,15 +523,16 @@ function flownDayLog(
  * real flight gets a final event built from our stored rows alone. The date
  * window and the known-number gate keep the answerable URL space bounded.
  */
-function flownFeed(
+async function flownFeed(
   ctx: RequestContext,
   cfg: AirlineConfig,
   fn: string,
   date: string,
   asked: LegParse,
   window: FlightDateWindow,
-  now: number
-): Response {
+  now: number,
+  final: boolean
+): Promise<Response> {
   if (window.daysOut < -FLOWN_RETENTION_DAYS) return watchNotFound();
   const dayCancelled = cancelledLegsOn(cfg, ctx.reader, fn, date);
   const dayLog = flownDayLog(cfg, ctx.reader, fn, date, dayCancelled);
@@ -515,6 +553,7 @@ function flownFeed(
   };
   // By the whole day: a leg we hold nothing of is still on a number we know.
   if (
+    final &&
     dayLog.length === 0 &&
     dayCancelled.length === 0 &&
     !ctx.reader.isKnownFlightNumber(buildFlightLookupVariants(cfg, fn))
@@ -534,9 +573,37 @@ function flownFeed(
     cancellation,
     leg: entryLeg(asked, held.met, !held.asked.leg, dayLog),
     legNote: flownLegNote(fn, held),
+    every: await everyPlaneFlyingHasIt(cfg, ctx.reader, fn, date, held.asked, now),
+    interim: !final,
     now,
   });
-  return calendarResponse(ctx, body, entryKey(fn, date, asked.leg), CACHE.day);
+  return calendarResponse(
+    ctx,
+    body,
+    entryKey(fn, date, asked.leg),
+    final ? CACHE.day : CACHE.fifteenMinutes
+  );
+}
+
+/** Is the number answered yes for any plane that can fly it, as its page says
+ * of a date with no record? Only a site that answers by type ever does. */
+async function everyPlaneFlyingHasIt(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  fn: string,
+  date: string,
+  asked: LegParse,
+  now: number
+): Promise<boolean> {
+  if (!aircraftOnlySite(cfg)) return false;
+  const verdict = await resolveFlightVerdict(
+    cfg,
+    reader,
+    fn,
+    date,
+    withLeg({ now, ...DATED_PAGE_READS }, asked)
+  );
+  return verdict.kind === "no_model" && everyPlaneHasIt(verdictSummary(verdict));
 }
 
 /** What a flown entry says where it isn't for just the leg asked for, in the
@@ -695,9 +762,7 @@ function oldestSighting(
       : [];
   const others = [...beside, ...unchecked].flatMap(({ origin, tail }) => {
     const rows = legRows(log, origin).filter((r) => r.tail_number === tail);
-    return rows.length > 0
-      ? [Math.max(...rows.map((r) => Math.max(r.last_seen, r.departed_at ?? 0)))]
-      : [];
+    return rows.length > 0 ? [Math.max(...rows.map(lastSight))] : [];
   });
   return Math.min(now, ...answered, ...others);
 }
@@ -732,15 +797,30 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
           arrival_time: l.arrival_time,
           departed_at: null,
         }));
-  const over =
-    window.daysOut < -1 || (window.daysOut === -1 && allDeparted(legs, parsed.date, now));
   // A partner's plane on the number is in the final entry alone, and it too
   // has to have left.
-  const flown = () =>
-    heldOf(asked, flownDayLog(cfg, ctx.reader, parsed.fn, parsed.date, dayCancelled), dayCancelled)
-      .history;
-  if (over && allLeft([...legs, ...flown()], now)) {
-    return flownFeed(ctx, cfg, parsed.fn, parsed.date, asked, window, now);
+  const flown = heldOf(
+    asked,
+    flownDayLog(cfg, ctx.reader, parsed.fn, parsed.date, dayCancelled),
+    dayCancelled
+  ).history;
+  const final =
+    (window.daysOut < -1 || (window.daysOut === -1 && allDeparted(legs, parsed.date, now))) &&
+    allLeft([...legs, ...flown], now);
+  // From the date's end the page tells the flight from its record, and so does
+  // the entry. A final one stays final when the number gains a route further west.
+  if (
+    final ||
+    (flightDateOver(
+      ctx.reader,
+      buildFlightLookupVariants(cfg, parsed.fn),
+      { date: parsed.date, daysOut: window.daysOut, now },
+      asked.leg,
+      [...dayLog, ...legs]
+    ) &&
+      (flown.length > 0 || held.cancelled.length === 0))
+  ) {
+    return flownFeed(ctx, cfg, parsed.fn, parsed.date, asked, window, now, final);
   }
   // The stored answer names one plane per airport. Where the number leaves the
   // leg's airport twice that day, that is the leg's own.
@@ -836,26 +916,28 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
             ? { probably: { why: countNoteSentence(verdict, cfg) } }
             : {}),
         }
-      : seen.state === "prediction" && byLeg
-        ? { ...seen, legs: byLeg }
-        : seen.state === "prediction" &&
-            seen.probability !== null &&
-            verdict.kind === "prediction" &&
-            verdict.unassigned
-          ? {
-              ...seen,
-              lowered: unassignedAnswer(
-                seen.probability,
-                verdict.normalized,
-                verdict.unassigned,
-                cfg.shortName
-              ),
-            }
-          : seen.state === "no" && !seen.unconfirmed
-            ? { ...seen, ...(unsure ? { soFar: unsure } : {}), ...oldRead }
-            : seen.state === "prediction" && rest
-              ? { ...seen, rest }
-              : seen;
+      : seen.state === "prediction" && !seen.said && verdict.kind === "no_model"
+        ? { ...seen, said: saidOfTypes(cfg, verdict, parsed.date, now) }
+        : seen.state === "prediction" && byLeg
+          ? { ...seen, legs: byLeg }
+          : seen.state === "prediction" &&
+              seen.probability !== null &&
+              verdict.kind === "prediction" &&
+              verdict.unassigned
+            ? {
+                ...seen,
+                lowered: unassignedAnswer(
+                  seen.probability,
+                  verdict.normalized,
+                  verdict.unassigned,
+                  cfg.shortName
+                ),
+              }
+            : seen.state === "no" && !seen.unconfirmed
+              ? { ...seen, ...(unsure ? { soFar: unsure } : {}), ...oldRead }
+              : seen.state === "prediction" && rest
+                ? { ...seen, rest }
+                : seen;
   const alternatives = answersOtherLeg(answer.leg)
     ? []
     : (sameDayAlternativesFor(cfg, ctx.reader, verdict, parsed.date) ?? []);

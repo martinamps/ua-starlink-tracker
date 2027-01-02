@@ -1604,6 +1604,13 @@ export function foundLeg(
  * the card's headline already says. The share's edges take no "~". */
 export const SHARE_LEAD = /^(?:~\d+|<1|>99)% Starlink probability: /;
 
+/** What the answer's sentence says once its share stands in a headline or title. */
+export const afterShare = (message: string) => capitalize(message.replace(SHARE_LEAD, ""));
+
+/** Whose count a "Not yet" goes by, and of when. */
+export const countOwner = (c: { airline: string; as_of: string }, nowSec: number) =>
+  `${c.airline}'s own count (${monthDay(c.as_of, nowSec)})`;
+
 function probabilityBar(p: number, answer: AnswerTone, tracked = 1): string {
   return meterHtml(p, {
     color: toneColor(ANSWER_TONE[answer]),
@@ -1666,14 +1673,14 @@ function countedAnswer(
   const none = probability !== null && probability <= 0;
   const every = probability === null && c.total > 0 && c.connected >= c.total;
   if (!none && !every) return null;
-  const whose = `${c.airline}'s own count (${monthDay(c.as_of, ctx.nowSec)})`;
+  const whose = countOwner({ airline: c.airline, as_of: c.as_of }, ctx.nowSec);
   const headline = every
     ? `By ${whose}, every ${c.aircraft} is connected — we haven't confirmed the one on ${on}`
     : c.connected <= 0
       ? `Not yet for ${on} — ${whose} has no ${c.aircraft} connected`
       : `Not yet for ${on}, by ${whose}`;
   const tone: AnswerTone = every ? "unknown" : probTier(0);
-  const said = capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
+  const said = afterShare(body.message ?? "");
   const note = cardNote(body, ctx);
   const next = every ? null : routeLine(ctx, { odds: 0 });
   const html = card(
@@ -2163,7 +2170,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
           : unseen
             ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
             : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`))
-      : capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
+      : afterShare(body.message ?? "");
   const note = cardNote(body, ctx);
   const partner = body.partner_note
     ? `<p class="mt-3 text-sm text-secondary">${esc(body.partner_note)}</p>`

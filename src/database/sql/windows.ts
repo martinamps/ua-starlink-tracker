@@ -11,6 +11,10 @@ export const DAY_SEC = 86400;
  * Under a night's gap, as a last flight out and the next morning's first are two. */
 export const SAME_DEPARTURE_SEC = DAY_SEC / 3;
 
+/** Two departures this far apart, from one airport to two others, are two
+ * flights of the number that day, not one with a new plane or destination. */
+export const LEAVES_AGAIN_SEC = 3 * 3600;
+
 export function unixNow(ms = Date.now()): number {
   return Math.floor(ms / 1000);
 }

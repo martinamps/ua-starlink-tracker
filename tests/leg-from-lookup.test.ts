@@ -499,7 +499,7 @@ describe("awkward days", () => {
       expect(await legOf(SECOND)).not.toBe(true);
     });
 
-    test("once a read shows it gone, it has left", async () => {
+    test("once a read shows it gone, it left on that plane, as its page says", async () => {
       lookedUp("UA2396", "N66803", LATE - 300, SECOND);
       noteLeftDepartures(
         db,
@@ -509,7 +509,8 @@ describe("awkward days", () => {
         "N66803"
       );
       clock(LATE);
-      expect(await legOf(SECOND)).not.toBe(true);
+      expect(await legOf(SECOND)).toBe(true);
+      expect(await answer(`UA2396/${scoped(SECOND)}`)).toMatch(/UA2396.{0,40} had Starlink/);
     });
   });
 
