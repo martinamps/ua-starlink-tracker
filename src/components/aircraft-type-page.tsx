@@ -359,7 +359,7 @@ function PaceSection({
   const peak = Math.max(...blocks.map((b) => b.installs));
   // Three bars for a handful of installs would draw noise as a trend.
   const drawn = blocks.reduce((sum, b) => sum + b.installs, 0) >= MIN_INSTALLS_FOR_PACE;
-  const forecast = forecastSentence(o, outlook.now);
+  const forecast = forecastSentence(o, outlook.now, outlook.quietSince);
   const target = targetSentence(o, airline);
   return (
     <section className={CARD} id="pace">
@@ -395,7 +395,7 @@ function PaceSection({
       {peak > 0 && (
         <p className="text-xs text-muted mt-3">
           Counted by the day each aircraft joined our list.
-          {o.status === "projected" && o.next60Days && o.next60Days.high < o.remaining
+          {forecast && o.status === "projected" && o.next60Days && o.next60Days.high < o.remaining
             ? " Our two-month range held in about two of three past checks."
             : ""}{" "}
           We don't forecast a finish date: the last aircraft of a type have come slower than the

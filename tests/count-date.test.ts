@@ -247,6 +247,37 @@ describe("the rule", () => {
     ).toBeNull();
   });
 
+  test("once nothing that adds planes has been read for a day, the last read is as far as we saw", async () => {
+    const quiet = async (o: Parameters<typeof united>[0]) => {
+      const db = await united({ before: "2026-11-28", ...o });
+      const since = createReaderFactory(db)("UA").getListQuietSince();
+      const at = dates(db).counted;
+      db.close();
+      return { since, at };
+    };
+    const read = NOW - 25 * HOUR;
+    // Not "since the 28th": on the 31st we still saw the whole list.
+    expect(await quiet({ newest: "2026-12-28", sheet: read })).toEqual({
+      since: "2026-12-31",
+      at: iso(read),
+    });
+    expect((await quiet({ newest: "2026-12-28", sheet: NOW - 23 * HOUR })).since).toBeNull();
+    // united.com answers: our own checks still find planes.
+    expect(
+      (await quiet({ newest: "2026-12-28", sheet: read, site: NOW - 5 * MIN })).since
+    ).toBeNull();
+    // A plane our flight data counted after the last read is as far as we saw.
+    const sheet = NOW - 4 * 24 * HOUR;
+    expect((await quiet({ newest: "2026-12-30", sheet })).since).toBe("2026-12-30");
+    expect((await quiet({ newest: "2027-01-01", sheet })).since).toBeNull();
+    // Still for over a week: the day it last grew, read since or not.
+    expect(await quiet({ newest: "2026-12-20", sheet: read })).toEqual({
+      since: "2026-12-20",
+      at: "2026-12-20T00:00:00.000Z",
+    });
+    expect((await quiet({ newest: "2026-12-24", sheet })).since).toBe("2026-12-24");
+  });
+
   test("a list that stands still in the ordinary way is never quiet", () => {
     const db = makeSyntheticDb();
     setMeta(db, "lastUpdated", iso(NOW), "AS");
@@ -403,6 +434,56 @@ describe("once no plane has joined for over a week, on the pages", () => {
       "(as of 2026-12-20T00:00:00.000Z):"
     );
     db.close();
+  });
+
+  test("a list nobody could read for days isn't told as an empty week", async () => {
+    // Last read on Tuesday the 29th, and it is Friday.
+    const o = { newest: "2026-12-26", before: "2026-11-28", site: ANSWERED };
+    const { db, get } = await pages({ ...o, sheet: NOW - 3 * 24 * HOUR });
+    const since = "No aircraft has joined our list since December 29, 2026, so any fitted later";
+    for (const [path, words] of [
+      ["/", "As of December 29, 2026, "],
+      ["/", "none since December 29, 2026"],
+      ["/fleet", since],
+      ["/install-rate", "As of Dec 29, 2026, "],
+      ["/install-rate", since],
+      ["/timeline", since],
+      ["/is-starlink-free", "had Starlink on December 29, 2026. Most of the rest"],
+    ] as const) {
+      expect(await get(path), path).toContain(words);
+    }
+    expect(await get("/")).not.toMatch(/this week so far|aircraft have it today/);
+    db.close();
+    const ok = await pages({ ...o, sheet: SHEET_READ });
+    for (const path of ["/", "/fleet", "/install-rate", "/timeline"]) {
+      expect(await ok.get(path), path).not.toMatch(/has joined our list since|none since/);
+    }
+    ok.db.close();
+  });
+
+  test("a type's page forecasts nothing from weeks we couldn't see", async () => {
+    const o = { newest: "2026-12-26", before: "2026-11-28", site: ANSWERED };
+    const typePage = async (sheet: number) => {
+      const { db, get } = await pages({ ...o, sheet });
+      for (let i = 0; i < 60; i++) {
+        const tail = `N375${10 + i}`;
+        const listed = i < 30;
+        addFleet(db, tail, listed ? "confirmed" : "negative", {
+          aircraftType: "Boeing 737 MAX 9",
+          verifiedWifi: listed ? "Starlink" : "Viasat",
+        });
+        const found = iso(NOW - (6 + 3 * i) * 24 * HOUR).slice(0, 10);
+        if (listed) planeListed(db, found, tail, "Starlink", { aircraft: "Boeing 737 MAX 9" });
+      }
+      const text = await get("/fleet/737-max-9");
+      db.close();
+      return text;
+    };
+    const forecast = /more are likely in the next two months|two-month range held/;
+    expect(await typePage(SHEET_READ)).toMatch(forecast);
+    const unread = await typePage(NOW - 3 * 24 * HOUR);
+    expect(unread).toContain("found in the last 30 days. No aircraft has joined our list since");
+    expect(unread).not.toMatch(forecast);
   });
 
   test("two empty weeks in the pipeline are told as ours", async () => {

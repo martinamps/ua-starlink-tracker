@@ -160,12 +160,29 @@ const note = (over: Partial<SheetModNote> = {}): SheetModNote => {
     tail: "N37257",
     unsure: false,
     holds_until: modHoldsUntil(n),
-    read_at: 1,
+    read_at: Date.parse(TODAY) / 1000,
     ...n,
   };
 };
 
 describe("fittingPhrase", () => {
+  test("a note last read before yesterday says when", () => {
+    const readOn = (day: string, over = {}) =>
+      fittingPhrase(
+        note({ read_at: Date.parse(`${day}T20:00:00Z`) / 1000, ...over }),
+        "2026-11-20"
+      );
+    expect(readOn("2026-11-19")).toBe(
+      "being fitted with Starlink at MIA (Miami, FL), due back about Dec 17"
+    );
+    expect(readOn("2026-11-18")).toBe(
+      "being fitted with Starlink at MIA (Miami, FL) as of Nov 18, due back about Dec 17"
+    );
+    expect(readOn("2026-11-18", { unsure: true, due_back: null })).toBe(
+      "in a hangar at MIA (Miami, FL) as of Nov 18, possibly for Starlink"
+    );
+  });
+
   test("carries the sheet's date, or none", () => {
     expect(fittingPhrase(note(), TODAY)).toBe(
       "being fitted with Starlink at MIA (Miami, FL), due back about Dec 17"

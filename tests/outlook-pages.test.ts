@@ -15,6 +15,7 @@ import {
   type RouteOutlookView,
   countSentence,
   directionSentence,
+  followSentence,
   forecastSentence,
   foundSentence,
   hasTypeOutlook,
@@ -125,6 +126,13 @@ describe("sentences", () => {
     expect(forecast).not.toMatch(DATED);
     expect(foundSentence(o, "737 MAX 9")).toMatch(/^\d+ Starlink 737 MAX 9s were found/);
     expect(countSentence(o, "United 737 MAX 9s")).toStartWith("30 of 190 United 737 MAX 9s have");
+  });
+
+  test("no range once the list has gone quiet: the airline's own date instead", () => {
+    const ref = { airline: "United", short: "737 MAX 9", href: null, outlook: running(), now };
+    expect(followSentence(ref)).toMatch(/in the next two months\.$/);
+    const quiet = { ...ref, quietSince: "2026-12-27" };
+    expect(followSentence(quiet)).toBe(targetSentence(ref.outlook, "United"));
   });
 
   test("a range that would reach the last aircraft is not stated", () => {
