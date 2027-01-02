@@ -185,7 +185,6 @@ import { readSourceState, unitedRefusesUs } from "./source-health";
 import { SPEED_SAMPLES_ADDED_COLUMNS, SPEED_SAMPLES_DDL } from "./speed-samples";
 import {
   FIT_LINE_GID,
-  SHOP_EXIT_STANDS_SECS,
   UNITED_STARLINK_READ_WHERE,
   equippedSql,
   equippedTier,
@@ -203,11 +202,13 @@ import {
   rowEvidence,
   settledNegativeJoin,
   shopExitColumnsSql,
+  shopExitEndSql,
   shopExitEndedSql,
   shopExitFactColumnsSql,
   shopExitLineSql,
   shopExitOnlySql,
   shopExitTimelineColumnsSql,
+  shopExitUnreadSinceSql,
 } from "./sql/equipped";
 
 import { isRetiredAirportCode, routePlannerPath } from "../utils/airport-renames";
@@ -599,6 +600,9 @@ export function setupTables(db: Database) {
   addColumn(db, "united_fleet", "shop_exit_family", "TEXT");
   // A lookup made before the ferry was due no longer listed it (noteShopExit).
   addColumn(db, "united_fleet", "shop_exit_withdrawn_at", "INTEGER");
+  // How long that exit's five days have stood still because neither the sheet
+  // nor united.com could be read (creditShopExitSilence).
+  addColumn(db, "united_fleet", "shop_exit_stood_secs", "INTEGER");
   // When we wrote our own fit-line listing of the tail for its exit
   // (fit-line-listing.ts); cleared when that listing is taken away.
   addColumn(db, "united_fleet", "fit_listed_at", "INTEGER");
@@ -2483,6 +2487,7 @@ export function getRecentInstalls(
         `SELECT airline, TailNumber, Aircraft, OperatedBy, DateFound, first_read_at,
                 starlink_settled_at, tier, shop_exit,
                 shop_exit_at, shop_exit_station, shop_exit_to, shop_exit_flight,
+                shop_exit_ends_at, shop_exit_unread_since,
                 shop_exit_counted_at, shop_exit_confirmed_at, listed_since, starlink_reads
          FROM (${q.sql})
          WHERE rn <= ? ORDER BY taken_by DESC LIMIT ?`
@@ -2612,7 +2617,7 @@ export function getRecentShopExits(db: Database, airline: string, now = unixNow(
  * whose exits count a listing (SHOP_EXIT_LINES), so a jet repositioning out
  * of an unmeasured shop, or a Wichita 737-900, is never shown on a guess. A
  * withdrawn ferry never left. Shown from the first sighting until five days
- * after the ferry (SHOP_EXIT_STANDS_SECS, the clock a counted exit keeps):
+ * after the ferry (shopExitEndSql, the clock a counted exit keeps):
  * united.com still names the old provider for up to four days after a real
  * fit, so a read of it in that time says nothing, and the window, not a read,
  * ends the row. A listing ends it at once: the plane is then counted, or held
@@ -2633,15 +2638,17 @@ export function getLikelyShopExits(
       `SELECT uf.tail_number AS tail, uf.aircraft_type AS aircraft,
               uf.shop_exit_at, uf.shop_exit_station, uf.shop_exit_to, uf.shop_exit_flight,
               uf.shop_exit_family,
+              ${shopExitEndSql("uf", "?2")} AS shop_exit_ends_at,
+              ${shopExitUnreadSinceSql("uf", "?2")} AS shop_exit_unread_since,
               (SELECT MIN(r.checked_at) FROM starlink_verification_log r
                WHERE r.tail_number = uf.tail_number AND r.airline = uf.airline
                  AND ${UNITED_STARLINK_READ_WHERE}
                  AND r.checked_at >= uf.shop_exit_seen_at) AS read_starlink_at
        FROM united_fleet uf
-       WHERE uf.airline = ? AND uf.shop_exit_at IS NOT NULL AND uf.shop_exit_seen_at IS NOT NULL
+       WHERE uf.airline = ?1 AND uf.shop_exit_at IS NOT NULL AND uf.shop_exit_seen_at IS NOT NULL
          AND ${shopExitLineSql("uf")}
          AND uf.shop_exit_withdrawn_at IS NULL
-         AND uf.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} > ?
+         AND ${shopExitEndSql("uf", "?2")} > ?2
          AND NOT EXISTS (
            SELECT 1 FROM starlink_planes sp
            WHERE sp.TailNumber = uf.tail_number AND sp.airline = uf.airline)

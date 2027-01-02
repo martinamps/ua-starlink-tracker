@@ -16,15 +16,16 @@
  * Every count starts from a listing (sql/equipped.ts), so the find is a
  * listing of our own, sheet_gid FIT_LINE_GID, as discovery writes its finds.
  * It counts through evidence 7 alone, tied to the exit by the note, never as
- * a listing of its own, and so, like any shop-exit count, for at most five
- * days from the ferry. It goes:
+ * a listing of its own, and so for as long as any shop-exit count: five days
+ * from the ferry, later only by a silence of both sources (shopExitEndSql). It
+ * goes:
  *  - when the sheet lists the jet: the scrape makes the row the sheet's
  *    (updateDatabase), and the sheet's listing counts it from then;
  *  - when our checks settle Starlink on it: the settle makes it discovery's
  *    (updateVerifiedWifi), our own find, counted for good and kept as any
  *    discovery listing is, also if a later mix of reads leaves our checks
  *    undecided;
- *  - otherwise when its count ends: five days after the ferry; or at once
+ *  - otherwise when those days are over; or at once
  *    when a read says it is not Starlink: the sheet's next read no longer
  *    carries the note (cleared, doubted or moved, with no Starlink listing),
  *    or our newest check of united.com since the ferry left names another
@@ -45,11 +46,11 @@ import type { Database } from "bun:sqlite";
 import { error, info } from "../utils/logger";
 import {
   FIT_LINE_GID,
-  SHOP_EXIT_STANDS_SECS,
   fitLineToDiscoverySql,
   fitLineUnconfirmedSql,
   fitNoteTiesSql,
   likelyTakenBackSql,
+  shopExitEndSql,
   shopExitLineSql,
   shopExitSql,
 } from "./sql/equipped";
@@ -120,8 +121,8 @@ function withdrawEnded(db: Database, now: number, tail?: string): string[] {
     .query(
       `SELECT sp.id, sp.TailNumber AS tail,
               CASE WHEN uf.shop_exit_withdrawn_at IS NOT NULL THEN 'its ferry is no longer listed'
-                   WHEN uf.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} <= ?1
-                     THEN 'five days after its ferry, neither the sheet nor our checks confirm it'
+                   WHEN ${shopExitEndSql("uf", "?1")} <= ?1
+                     THEN 'its time is over, and neither the sheet nor our checks confirm it'
                    WHEN ${otherReadSinceExitSql("uf")}
                      THEN 'our check of united.com read another provider on it since its ferry'
                    ELSE 'the sheet no longer carries its fit note at that line' END AS why
@@ -154,17 +155,17 @@ function listNewExits(db: Database, now: number, tail?: string): string[] {
               uf.shop_exit_station AS station, uf.shop_exit_to AS dest,
               uf.shop_exit_flight AS flight, uf.shop_exit_at AS at
        FROM united_fleet uf
-       WHERE uf.airline = 'UA' ${one}
+       WHERE uf.airline = 'UA'
          AND uf.shop_exit_at IS NOT NULL AND uf.shop_exit_seen_at IS NOT NULL
          AND uf.shop_exit_withdrawn_at IS NULL
-         AND uf.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} > ?
+         AND ${shopExitEndSql("uf", "?1")} > ?1
          AND ${shopExitLineSql("uf")}
          AND ${fitNoteTiesSql("uf")}
          AND NOT EXISTS (SELECT 1 FROM starlink_planes sp WHERE sp.TailNumber = uf.tail_number)
          AND NOT ${likelyTakenBackSql("uf")}
-         AND NOT ${otherReadSinceExitSql("uf")}`
+         AND NOT ${otherReadSinceExitSql("uf")} ${one}`
     )
-    .all(...(tail ? [tail, now] : [now])) as {
+    .all(...(tail ? [now, tail] : [now])) as {
     tail: string;
     aircraft_type: string | null;
     fleet: string | null;

@@ -23,6 +23,8 @@ import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
 import { SLACK_MENTION, notifySlack } from "../utils/notify";
 import { requestMemo } from "../utils/ttl-cache";
+import { creditShopExitSilence } from "./shop-exit";
+import { SHOP_EXIT_CONFIRMED_BY } from "./sql/equipped";
 import { placeholders } from "./sql/fragments";
 
 export type SourceId =
@@ -347,18 +349,25 @@ export function recordSourceSuccess(
   now = Date.now()
 ): void {
   guarded(`success report for ${id}`, () => {
-    updateSourceState(db, id, scope, now, (s) => {
-      const from = s.lastSuccessAt;
-      const longMs = Math.max(OLD_READ_HOURS, SOURCES[id].quietAfterHours) * HOUR_MS;
-      if (from !== null && now - from >= longMs) {
-        const last = s.quietSpells.at(-1);
-        // A few stray answers inside a quiet spell don't split it.
-        if (last && from - last.to < longMs) last.to = now;
-        else s.quietSpells = [...s.quietSpells, { from, to: now }].slice(-QUIET_SPELLS_KEPT);
+    // One transaction: a silence credited twice, or not at all, would move the
+    // day a shop-exit count ends.
+    db.transaction(() => {
+      if (scope === "UA" && SHOP_EXIT_CONFIRMED_BY.some((s) => s === id)) {
+        creditShopExitSilence(db, Math.floor(now / 1000));
       }
-      s.lastSuccessAt = now;
-      s.failuresSinceSuccess = 0;
-    });
+      updateSourceState(db, id, scope, now, (s) => {
+        const from = s.lastSuccessAt;
+        const longMs = Math.max(OLD_READ_HOURS, SOURCES[id].quietAfterHours) * HOUR_MS;
+        if (from !== null && now - from >= longMs) {
+          const last = s.quietSpells.at(-1);
+          // A few stray answers inside a quiet spell don't split it.
+          if (last && from - last.to < longMs) last.to = now;
+          else s.quietSpells = [...s.quietSpells, { from, to: now }].slice(-QUIET_SPELLS_KEPT);
+        }
+        s.lastSuccessAt = now;
+        s.failuresSinceSuccess = 0;
+      });
+    })();
   });
 }
 
