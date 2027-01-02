@@ -514,7 +514,7 @@ export function chartDescription(
     ...passed.flatMap(({ p }) =>
       p.remaining > 0 && p.projectedMonths && condition !== null
         ? [
-            `${p.target.ownResult ? `our count reaches ${fmt(p.targetCount)}` : `${fmt(p.targetCount)} reached`} ${projectedWords(p.projectedMonths)}.`,
+            `${p.atDeadline ? `our count reaches ${fmt(p.targetCount)}` : `${fmt(p.targetCount)} reached`} ${projectedWords(p.projectedMonths)}.`,
           ]
         : []
     ),

@@ -106,34 +106,29 @@ export function stoodAtDeadline(
   }`;
 }
 
-/** For a target short on its day and met since. Stored: "reached Feb 14,
- * 2027", or "reached since" where the stored days do not show the day. On a
- * read-back no day is given: "today's count has reached it". Beside the
- * airline's own figure it is said as our count's: "our count reached 880 on
- * Feb 14, 2027". Null for any other target. */
+/** For a target short on its day and met since, said as our count's: the
+ * airline may have got there by its own count on another day. Stored: "our
+ * count reached 880 on Feb 14, 2027", or "has reached 880 since" where the
+ * stored days do not show the day. On a read-back no day is given: "today's
+ * count has reached it". Null for any other target. */
 export function reachedSince(p: PassedTarget & { remaining: number }): string | null {
   const at = p.atDeadline;
   if (!at || at.short === 0 || p.remaining > 0) return null;
-  if (p.target.ownResult) {
-    const reached = `reached ${fmt(p.targetCount)}`;
-    return at.basis === "stored" && at.reachedOn
-      ? `our count ${reached} on ${formatFactDate(at.reachedOn)}`
-      : `our count has ${reached} since`;
-  }
   if (at.basis !== "stored") return "today's count has reached it";
-  return at.reachedOn ? `reached ${formatFactDate(at.reachedOn)}` : "reached since";
+  const reached = `reached ${fmt(p.targetCount)}`;
+  return at.reachedOn
+    ? `our count ${reached} on ${formatFactDate(at.reachedOn)}`
+    : `our count has ${reached} since`;
 }
 
-/** The count's clause with what has happened since: a comma before "reached
- * …", a semicolon before a clause of its own. */
-const withSince = (stood: string, since: string | null) =>
-  since ? `${stood}${since.startsWith("reached") ? "," : ";"} ${since}` : stood;
+/** The count's clause with what has happened since. */
+const withSince = (stood: string, since: string | null) => (since ? `${stood}; ${since}` : stood);
 
 const sentence = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;
 
 /** The whole result as one sentence, for a row of its own: "Our count stood
- * at 804 on Dec 31, 2026, 76 short of United's more than 880, reached Jan 16,
- * 2027." Null with no count for the target's day. */
+ * at 804 on Dec 31, 2026, 76 short of United's more than 880; our count
+ * reached 880 on Jan 16, 2027." Null with no count for the target's day. */
 export function standingSentence(
   p: PassedTarget & { remaining: number },
   shortName: string
@@ -151,19 +146,25 @@ export function standingSentence(
  * count so far, and after the day as "379 was counted to". `verb` replaces
  * "by" ("targeted by"). */
 export function byDay(
-  target: Pick<RolloutTargetDef, "statedWords" | "deadline">,
+  target: Pick<RolloutTargetDef, "statedWords" | "deadline" | "deadlineSaid">,
   day: string,
   verb = "by"
 ): string {
+  if (target.deadlineSaid) return `${verb} ${target.deadlineSaid} (read as ${day})`;
   const words = target.statedWords;
   if (!words || /\bend of 20\d\d\b/.test(words) || !target.deadline.endsWith("-12-31"))
     return `${verb} ${day}`;
   return `${verb} ${target.deadline.slice(0, 4)} (read as ${day})`;
 }
 
-/** "the end of 2027" for a year-end deadline, as the statements say it. */
-export const deadlineWords = (deadline: string) =>
-  deadline.endsWith("-12-31") ? `the end of ${deadline.slice(0, 4)}` : formatFactDate(deadline);
+/** The deadline as the statement says it: the airline's own words where they
+ * are stored ("mid-2028"), "the end of 2027" for a year's end. */
+export const deadlineWords = ({
+  deadline,
+  deadlineSaid,
+}: Pick<RolloutTargetDef, "deadline" | "deadlineSaid">) =>
+  deadlineSaid ??
+  (deadline.endsWith("-12-31") ? `the end of ${deadline.slice(0, 4)}` : formatFactDate(deadline));
 
 /** Our count for a passed target's day, for a sentence that has just named
  * the target: "our count stood at 804 on Dec 31, 2026, 76 short", then the
@@ -196,18 +197,18 @@ export function statedTargetsAnswer(
     (p) => p !== whole && p.target.countWords && p.target.deadline < whole.target.deadline
   );
   const ahead = interim.filter((p) => !p.over);
-  const finish = `to finish the rollout by ${deadlineWords(whole.target.deadline)}`;
+  const finish = `to finish the rollout by ${deadlineWords(whole.target)}`;
   const stoodWhole = stoodBeside(whole, shortName);
   const first = whole.over
     ? `${shortName}'s target was ${finish}${stoodWhole ? `: ${stoodWhole}` : ""}.`
     : `${shortName}'s target is ${finish}${ahead
-        .map((p) => `, with ${p.target.countWords} expected by ${deadlineWords(p.target.deadline)}`)
+        .map((p) => `, with ${p.target.countWords} expected by ${deadlineWords(p.target)}`)
         .join("")}.`;
   const passed = interim
     .filter((p) => p.over)
     .map((p) => {
       const stood = stoodBeside(p, shortName);
-      return `It expected ${p.target.countWords} by ${deadlineWords(p.target.deadline)}${
+      return `It expected ${p.target.countWords} by ${deadlineWords(p.target)}${
         stood ? `: ${stood}` : ""
       }.`;
     });
@@ -230,7 +231,7 @@ export function passedTargetNotes(
     if (!p.over || p.target.fractionSpans) return [];
     const stood = stoodAtDeadline(p, shortName, { scope: "for the whole fleet" });
     if (!stood) return [];
-    const when = deadlineWords(p.target.deadline);
+    const when = deadlineWords(p.target);
     return [sentence(`${when} has passed: ${withSince(stood, reachedSince(p))}`)];
   });
 }

@@ -224,7 +224,7 @@ describe("a target whose day is over says where our count stood that day", () =>
     const stats = unitedAt(CLOCKS.feb1);
     const line = targetStatus(year2026(stats), stats, "United");
     expect(line).toMatch(
-      /^Was due Dec 31, 2026 · our count stood at 802 that day, 78 short of United's more than 880 · \d+ to go now · reached (in|between) \w{3} 2027.* if installs run within 35% of the .* a month$/
+      /^Was due Dec 31, 2026 · our count stood at 802 that day, 78 short of United's more than 880 · \d+ to go now by our count · our count reaches it (in|between) \w{3} 2027.* if installs run within 35% of the .* a month$/
     );
     expect(row(unitedPage(CLOCKS.feb1), ROW_2026)).not.toMatch(JUDGED);
     // The target still ahead keeps its ordinary row.
@@ -242,11 +242,12 @@ describe("a target whose day is over says where our count stood that day", () =>
       reachedOn: "2027-01-16",
     });
     const line = row(unitedPage(CLOCKS.feb1, 5), ROW_2026);
-    expect(line).toContain("Reached after its date");
+    // The day our count got there is no word on when United did.
+    expect(line).toContain("Date passed");
     expect(line).toContain(
-      "our count stood at 802 that day, 78 short of United's more than 880 · reached Jan 16, 2027"
+      "our count stood at 802 that day, 78 short of United's more than 880 · our count reached 880 on Jan 16, 2027"
     );
-    expect(line.replace("Reached after its date", "")).not.toMatch(/\breached\b(?! Jan 16, 2027)/i);
+    expect(line).not.toMatch(/(?<!our count )\breached\b/i);
     expect(line).not.toMatch(JUDGED);
   });
 
@@ -304,7 +305,9 @@ describe("a target whose day is over says where our count stood that day", () =>
     );
     expect(jan).not.toContain("880 targeted by");
     expect(jan.indexOf("880 was targeted")).toBeLessThan(jan.indexOf("If installs run"));
-    expect(jan.indexOf("880 reached between")).toBeGreaterThan(jan.indexOf("If installs run"));
+    expect(jan.indexOf("our count reaches 880 between")).toBeGreaterThan(
+      jan.indexOf("If installs run")
+    );
     expect(said(CLOCKS.feb1, 5)).toContain("78 short, and reached it on Jan 16, 2027.");
   });
 
@@ -451,7 +454,9 @@ describe("a day with no stored count: the read-back, said as one", () => {
     // 10 Jan was not stored: the count may have got there that day.
     const gap = reachedOn(all.filter((r) => r.day !== "2027-01-10"));
     expect(gap.on).toBeNull();
-    expect(gap.line).toEndWith("78 short of United's more than 880 · reached since");
+    expect(gap.line).toEndWith(
+      "78 short of United's more than 880 · our count has reached 880 since"
+    );
     // A gap after the day it was met changes nothing.
     expect(reachedOn(all.filter((r) => r.day !== "2027-01-20")).on).toBe("2027-01-16");
   });

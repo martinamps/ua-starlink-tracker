@@ -101,7 +101,7 @@ describe("the month a target fell due in gives its result", () => {
 
     const text = page(account);
     expect(text).toContain(
-      "The target was 138 away from the 742 listed before December 1. Of the aircraft listed in December 2026, 62 are in our count. Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880. That is the count this site stored at the end of that day, UTC."
+      "The target was 138 away from the 742 listed before December 1. Of the aircraft listed in December 2026, 62 are in our count. Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880. The 802 is the count this site stored at the end of December 31, UTC."
     );
     expect(text).not.toMatch(/that took about [\d,]+ a month for 1 month/);
     expect(text).not.toMatch(/\b7[68] to go\b/);
@@ -120,7 +120,7 @@ describe("the month a target fell due in gives its result", () => {
     expect(text).toContain(
       "Of the aircraft listed in December 2026, 62 are in our count. We stored no count for Dec 31, 2026; read back from today's list by listing date, it comes to 804, 76 short of United's more than 880."
     );
-    expect(text).not.toMatch(/stood at|stored at the end of that day/);
+    expect(text).not.toMatch(/stood at|this site stored at the end of/);
     // Met since: by today's count, with no day given.
     expect(page(accountOf("2026-12", CLOCKS.feb1, 5, true, false))).toContain(
       "it comes to 804, 76 short of United's more than 880; today's count has reached it."
@@ -154,7 +154,7 @@ describe("the month a target fell due in gives its result", () => {
       reachedOn: "2027-01-16",
     });
     expect(page(account)).toContain(
-      "Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880, reached Jan 16, 2027."
+      "Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880; our count reached 880 on Jan 16, 2027. The 802 is the count this site stored at the end of December 31, UTC."
     );
   });
 

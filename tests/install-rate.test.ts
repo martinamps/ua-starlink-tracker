@@ -784,12 +784,14 @@ describe("/install-rate with a running pace", () => {
     // ours to qualify.
     const qualified = (r: string) => {
       const parts = r.split(" · ");
-      return parts.slice(parts.findIndex((x) => /^[\d,]+ to go( now)?$/.test(x)) + 1);
+      return parts.slice(
+        parts.findIndex((x) => /^[\d,]+ to go( now( by our count)?)?$/.test(x)) + 1
+      );
     };
     expect(rows.flatMap(qualified).length).toBeGreaterThan(0);
     for (const ours of rows.flatMap(qualified)) {
       expect(ours).toMatch(
-        /^(reached (in|between) [A-Z][a-z]{2} \d{4}( and [A-Z][a-z]{2} \d{4}| at the earliest)? if installs run within 35% of|more than four years out at) the [A-Z][a-z]{2}.*\d{4} pace of about [\d,]+ a month$/
+        /^((?:reached|our count reaches it) (in|between) [A-Z][a-z]{2} \d{4}( and [A-Z][a-z]{2} \d{4}| at the earliest)? if installs run within 35% of|more than four years out at) the [A-Z][a-z]{2}.*\d{4} pace of about [\d,]+ a month$/
       );
     }
     expect(page).not.toContain("at current pace");

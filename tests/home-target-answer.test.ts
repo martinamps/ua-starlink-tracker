@@ -63,7 +63,7 @@ describe("United's stated targets as one answer, each in its own tense", () => {
 
   test("met after its day: the day it was met", () => {
     expect(said(CLOCKS.feb1, 5)).toEndWith(
-      "our count stood at 802 on Dec 31, 2026, 78 short (reached Jan 16, 2027)."
+      "our count stood at 802 on Dec 31, 2026, 78 short (our count reached 880 on Jan 16, 2027)."
     );
   });
 

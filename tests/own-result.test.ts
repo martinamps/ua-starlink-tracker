@@ -130,7 +130,6 @@ describe("before it is entered", () => {
   test("no page speaks of a figure of United's for the day", () => {
     for (const [name, words] of Object.entries(surfaces(CLOCKS.feb1))) {
       expect(words, name).not.toContain("United said on");
-      expect(words, name).not.toContain("by our count");
       expect(words, name).toContain("78 short");
     }
   });

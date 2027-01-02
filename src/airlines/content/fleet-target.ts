@@ -1,3 +1,4 @@
+import { deadlineWords } from "../../components/target-words";
 import { deadlinePassed } from "../../utils/deadline";
 import { AIRLINES } from "../registry";
 import { formatFactDate } from "../rollout-facts";
@@ -16,15 +17,15 @@ export function fleetTargetSentence(code: string, name: string, nowMs = Date.now
   if (target.statedWords) {
     return `On ${formatFactDate(target.statedOn)}, ${name} said of Starlink: "${target.statedWords}".`;
   }
-  const year = target.deadline.slice(0, 4);
+  const by = deadlineWords(target);
   const past = deadlinePassed(target.deadline, nowMs);
   const plans = past ? "planned" : "plans";
   const excl = AIRLINES[code]?.programExclusions;
   if (excl?.reason === "not_in_programme") {
     const types = excl.families.join(" and ");
-    return `${name} ${plans} to finish the rollout by the end of ${year}. The ${types}s ${past ? "were" : "are"} not expected to be part of it.`;
+    return `${name} ${plans} to finish the rollout by ${by}. The ${types}s ${past ? "were" : "are"} not expected to be part of it.`;
   }
-  return `${name} ${plans} to equip every plane by the end of ${year}.`;
+  return `${name} ${plans} to equip every plane by ${by}.`;
 }
 
 /**

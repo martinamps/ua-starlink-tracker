@@ -45,7 +45,10 @@ function monthResult(p: MonthPace, a: MonthAccount, shortName: string): string {
   // carries its own in the sentence.
   if (stood) {
     if (p.atDeadline?.basis !== "stored") return stood;
-    const said = `${stood} That is the count this site stored at the end of that day, UTC.`;
+    const day = dayOf(p.target.deadline);
+    // The figure by name: the sentence before can end on another day, the one
+    // our count reached the target.
+    const said = `${stood} The ${fmt(p.atDeadline.count)} is the count this site stored at the end of ${day}, UTC.`;
     // The stat "Counted, listed by <the month's last day>" is today's count
     // by listing date: beside the stored figure for the same day, it can read
     // otherwise, and the page says why rather than leave two counts for one day.
@@ -294,7 +297,7 @@ export default function TimelineMonthPage({
                 <p className="font-display text-base text-primary">
                   {p.target.label}
                   {p.derived && p.derivedFrom !== null ? ` (${fmt(p.targetCount)})` : ""} by{" "}
-                  {longDate(p.target.deadline)}
+                  {p.target.deadlineSaid ?? longDate(p.target.deadline)}
                 </p>
                 <p className="mt-1 text-secondary leading-relaxed text-pretty">
                   {p.neededPerMonth === null ? (
