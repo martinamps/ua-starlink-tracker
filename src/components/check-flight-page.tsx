@@ -822,7 +822,6 @@ export default function CheckFlightPage({
     </>
   );
 
-  const scheduledOnDate = answer?.firm === true;
   // The undated page prints odds where its usual answer is the prediction: in
   // the dek, or as "On other dates" under an assigned departure's lead.
   const undatedOdds =
@@ -1042,7 +1041,6 @@ export default function CheckFlightPage({
         <FlightFactBlocks
           site={site}
           flight={flight}
-          scheduledOnDate={scheduledOnDate}
           latestShown={latestUnderOdds}
           latestOdds={latestOdds}
           day={ctx && !datePassed(ctx) ? ctx.date : null}

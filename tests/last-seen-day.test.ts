@@ -10,7 +10,6 @@ import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
-import { shortDate } from "../src/components/ui/format";
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createApp } from "../src/server/app";
@@ -95,7 +94,7 @@ function openAt(iso: string, ago = HOUR / 2) {
   return async (fn: string) => {
     const { status, text } = await bodyOf(app, `/check-flight/${fn}`, SITES.united.canonicalHost);
     expect(status, fn).toBe(200);
-    const list = sectionOf(readableText(text.replace(/<!-- -->/g, "")), `Routes ${fn} flies`);
+    const list = sectionOf(readableText(text.replace(/<!-- -->/g, "")), `${fn} routes`);
     const [above, ...rows] = list.split("<li");
     const day = (s: string) => s.match(/last seen (\w{3} \d+, \d{4})/i)?.[1] ?? null;
     return {
@@ -160,8 +159,8 @@ test("no hour of New Year's Eve or New Year's Day names a day the airport hasn't
   }
 });
 
-test("a number long silent: the line above the list has the newest day in it", async () => {
+test("a number long silent: each row has its day, and no line above repeats it", async () => {
   const { above, rows } = await openAt("2026-12-29T04:00:00Z")("UA748");
   expect(rows).toEqual({ SFO: "Aug 3, 2026", EWR: "Aug 2, 2026" });
-  expect(above).toBe(shortDate("2026-08-03"));
+  expect(above).toBeNull();
 });

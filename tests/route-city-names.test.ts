@@ -346,7 +346,7 @@ describe("the route page", () => {
 describe("the flight page", () => {
   test("a route row names its two places once, under the codes", async () => {
     const body = await page("/check-flight/UA100");
-    const routes = sectionOf(body, "Routes UA100 flies");
+    const routes = sectionOf(body, "UA100 routes");
     const places = routePlaceNames("ORD", "DEN") as string;
     expect(count(routes, places)).toBe(1);
     expect(routes).toContain("ORD → DEN");
@@ -357,7 +357,7 @@ describe("the flight page", () => {
 
   test("a row with an end we cannot name prints its codes alone", async () => {
     const body = await page("/check-flight/UA102");
-    const routes = sectionOf(body, "Routes UA102 flies");
+    const routes = sectionOf(body, "UA102 routes");
     // The row itself; the link under the list names the departure airport's page.
     const row = routes.match(/<li[\s\S]*?<\/li>/)?.[0] ?? "";
     expect(row).toContain(`ORD → ${UNKNOWN}`);

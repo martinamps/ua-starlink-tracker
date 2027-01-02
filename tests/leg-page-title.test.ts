@@ -234,14 +234,14 @@ async function named(path: string, host = UA) {
 
 const listed = (html: string, fn: string) =>
   [
-    ...sectionOf(readableText(html), `Routes ${fn} flies`).matchAll(
+    ...sectionOf(readableText(html), `${fn} routes`).matchAll(
       /<li .*?([A-Z]{3}) → ([A-Z]{3}).*?<\/li>/gs
     ),
   ].map(([, from, to]) => `${from} → ${to}`);
 
 /** The row of one route in that list, as read. */
 const rowOf = (html: string, fn: string, [from, to]: Pair) =>
-  sectionOf(readableText(html), `Routes ${fn} flies`)
+  sectionOf(readableText(html), `${fn} routes`)
     .split("<li")
     .find((li) => li.includes(`${from} → ${to}`)) ?? "";
 

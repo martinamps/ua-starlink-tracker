@@ -1638,13 +1638,14 @@ export function forecastNote(body: CheckFlightBody, ctx: AnswerContext): string 
   );
 }
 
-/** forecastNote as the card prints it, after the installs its odds leave out. A
- * date not on sale yet has its own words there; the meta description keeps the
- * sentence for every date. */
+/** forecastNote as the card prints it, after the installs its odds leave out. Not
+ * those beside a note on a move of numbers: odds of an old route aren't said to
+ * rise, as on a new one the higher of them came out lower. A date not on sale yet
+ * has its own words there; the meta description keeps the sentence for every date. */
 const cardNote = (body: CheckFlightBody, ctx: AnswerContext): string =>
   notOnSale(ctx)
     ? NOT_ON_SALE_NOTE
-    : `${ctx.laterInstalls ? `${ctx.laterInstalls} ` : ""}${forecastNote(body, ctx)}`;
+    : `${ctx.laterInstalls && !ctx.movedNote ? `${ctx.laterInstalls} ` : ""}${forecastNote(body, ctx)}`;
 
 /**
  * An answer that rests on the airline's own count at either end of it: none

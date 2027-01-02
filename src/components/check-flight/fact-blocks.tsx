@@ -9,7 +9,7 @@ import { toIata } from "../../utils/airport-code";
 import { airportWithCode, routePlaceNames } from "../../utils/airport-places";
 import { onDay, routePlannerPath } from "../../utils/airport-renames";
 import { airportTimezone, departureDay } from "../../utils/airport-tz";
-import { Chip, LINK, Section, StatInline } from "../layout";
+import { Chip, Eyebrow, LINK, Section, StatInline } from "../layout";
 import { countSentence, followSentence } from "../outlook-copy";
 import { flightsWeighed } from "../route-flights-copy";
 import { tailHref, tailOrRowHref } from "../tail-link";
@@ -43,7 +43,6 @@ function lastSeenDay(r: FlightRouteFact): string | null {
 export function FlightFactBlocks({
   site,
   flight,
-  scheduledOnDate,
   latestShown = false,
   latestOdds,
   day = null,
@@ -51,7 +50,6 @@ export function FlightFactBlocks({
 }: {
   site: SiteConfig;
   flight: FlightFacts;
-  scheduledOnDate: boolean;
   /** The page already printed the latest departures, under its forecast. */
   latestShown?: boolean;
   /** The odds for other dates, where the opening left them to that list. */
@@ -82,15 +80,12 @@ export function FlightFactBlocks({
       : "";
   const sightings = sightingsHistory(flight);
   const routes = flight.routesFlown ?? flight.routes;
-  const seenOn = routes.map(lastSeenDay);
-  // The newest of the rows' own days, so the line can't be a day off them.
-  const quietSince =
-    flight.notObservedSince && !scheduledOnDate && routes === flight.routes
-      ? seenOn
-          .filter((d) => d !== null)
-          .sort()
-          .at(-1)
-      : null;
+  const flownNow = routes.filter((r) => r.current);
+  const seenEarlier = routes
+    .filter((r) => !r.current)
+    .map((r) => ({ r, day: lastSeenDay(r) ?? "" }))
+    .sort((a, b) => b.day.localeCompare(a.day))
+    .map(({ r }) => r);
   const siblingsOn = pageRoute(flight);
   const outlook = flight.typeOutlook ?? null;
   // A departure we have no answer for takes its place in the list, so the
@@ -225,41 +220,16 @@ export function FlightFactBlocks({
       )}
 
       {routes.length > 0 && (
-        <Section title={`Routes ${fn} flies`}>
-          {quietSince ? (
-            <p className="mb-3 text-sm text-muted">Last seen {shortDate(quietSince)}.</p>
-          ) : null}{" "}
-          <ul className="divide-y divide-subtle text-sm">
-            {routes.map((r, i) => {
-              const seenDay = seenOn[i];
-              const lastSeen = seenDay && shortDate(seenDay);
-              const places = routePlaceNames(r.departure_airport, r.arrival_airport);
-              return (
-                <React.Fragment key={`${r.departure_airport}-${r.arrival_airport}`}>
-                  <li className="flex flex-wrap items-start justify-between gap-x-3 py-2 first:pt-0 last:pb-0">
-                    <div className="min-w-0 flex-1 basis-40">
-                      <div className="text-primary">
-                        {r.departure_airport} → {r.arrival_airport}
-                        {r.dur_sec ? (
-                          <span className="text-secondary"> · {formatDuration(r.dur_sec)}</span>
-                        ) : null}
-                      </div>{" "}
-                      {places && <div className="text-secondary">{places}</div>}{" "}
-                      {lastSeen ? <div className="text-muted">Last seen {lastSeen}</div> : null}
-                    </div>{" "}
-                    {r.linkable ? (
-                      <a
-                        {...onDay(routePlannerPath(r.departure_airport, r.arrival_airport), day)}
-                        className="shrink-0 whitespace-nowrap text-accent hover:underline"
-                      >
-                        Plan this route
-                      </a>
-                    ) : null}
-                  </li>{" "}
-                </React.Fragment>
-              );
-            })}
-          </ul>
+        <Section title={`${fn} routes`}>
+          <RouteRows routes={flownNow} day={day} />{" "}
+          {seenEarlier.length > 0 && (
+            <>
+              <Eyebrow as="h3" className={flownNow.length > 0 ? "mb-3 mt-5" : "mb-3"}>
+                Seen earlier
+              </Eyebrow>{" "}
+              <RouteRows routes={seenEarlier} day={day} />{" "}
+            </>
+          )}
           {flight.airportLinks && flight.airportLinks.length > 0 ? (
             <p className="mt-3 text-sm text-secondary">
               {flight.airportLinks.map((airport, i) => (
@@ -291,6 +261,48 @@ export function FlightFactBlocks({
         </Section>
       )}
     </>
+  );
+}
+
+/** A route with a departure to come says so and gives no day: it may not have
+ * flown yet, and "last seen" today would read as if it had. */
+function RouteRows({ routes, day }: { routes: FlightRouteFact[]; day: string | null }) {
+  if (routes.length === 0) return null;
+  return (
+    <ul className="divide-y divide-subtle text-sm">
+      {routes.map((r) => {
+        const seenDay = lastSeenDay(r);
+        const seen =
+          r.current === "scheduled"
+            ? "On the current schedule"
+            : seenDay && `Last seen ${shortDate(seenDay)}`;
+        const places = routePlaceNames(r.departure_airport, r.arrival_airport);
+        return (
+          <React.Fragment key={`${r.departure_airport}-${r.arrival_airport}`}>
+            <li className="flex flex-wrap items-start justify-between gap-x-3 py-2 first:pt-0 last:pb-0">
+              <div className="min-w-0 flex-1 basis-40">
+                <div className={r.current ? "text-primary" : "text-secondary"}>
+                  {r.departure_airport} → {r.arrival_airport}
+                  {r.dur_sec ? (
+                    <span className="text-secondary"> · {formatDuration(r.dur_sec)}</span>
+                  ) : null}
+                </div>{" "}
+                {places && <div className="text-secondary">{places}</div>}{" "}
+                {seen ? <div className="text-muted">{seen}</div> : null}
+              </div>{" "}
+              {r.linkable ? (
+                <a
+                  {...onDay(routePlannerPath(r.departure_airport, r.arrival_airport), day)}
+                  className="shrink-0 whitespace-nowrap text-accent hover:underline"
+                >
+                  Plan this route
+                </a>
+              ) : null}
+            </li>{" "}
+          </React.Fragment>
+        );
+      })}
+    </ul>
   );
 }
 

@@ -86,10 +86,10 @@ export function askedLegFlown(
 
 /**
  * The routes a number flies, for the page's list of them: `routes`, then the
- * flights it covers now that those lack; on a page opened for one leg that leg
- * leads. `routes` holds the first few of the route cache alone, so a flight
- * can be missing from it and still have its duration there: `stored` is the
- * whole cache. The very `routes` where they lack nothing.
+ * flights it covers now and the legs of its departures to come (`ahead`) that
+ * those lack; on a page opened for one leg that leg leads. `routes` holds the
+ * first few of the route cache alone, so a flight can be missing from it and
+ * still have its duration there: `stored` is the whole cache.
  *
  * The cache follows the Starlink planes, so a flight on others falls behind in
  * it: UA820 Los Angeles-Hong Kong read "last seen Aug 3" under five departures
@@ -101,6 +101,7 @@ export function routesFlown(
   covers: readonly CoveredFlight[],
   routes: FlightRouteFact[],
   stored: readonly FlightRoutePair[],
+  ahead: readonly CoveredFlight[],
   asked: LegQuery | undefined,
   nowSec: number
 ): FlightRouteFact[] {
@@ -115,8 +116,10 @@ export function routesFlown(
     if (newest <= (r.last_seen_at ?? 0) + DAY_SEC) return r;
     return { ...r, last_seen_at: newest, last_seen_on: airportLocalDate(leg.origin, newest) };
   });
-  const lacking = covers.filter((c) => !routes.some((r) => samePair(pairOf(r), c)));
-  if (lacking.length === 0) return listed.every((r, i) => r === routes[i]) ? routes : listed;
+  const lacking = [...covers, ...ahead].filter(
+    (c, i, legs) =>
+      !routes.some((r) => samePair(pairOf(r), c)) && legs.findIndex((l) => samePair(l, c)) === i
+  );
   const row = (leg: CoveredFlight): FlightRouteFact => {
     const { origin, destination } = leg;
     const held = stored.find((r) => samePair(pairOf(r), leg));
@@ -142,5 +145,9 @@ export function routesFlown(
     ...lacking.filter(leads).map(row),
     ...listed,
     ...lacking.filter((c) => !leads(c)).map(row),
-  ];
+  ].map((r): FlightRouteFact => {
+    const on = (legs: readonly CoveredFlight[]) => legs.some((l) => samePair(l, pairOf(r)));
+    if (on(ahead)) return { ...r, current: "scheduled" };
+    return on(covers) ? { ...r, current: "seen" } : r;
+  });
 }

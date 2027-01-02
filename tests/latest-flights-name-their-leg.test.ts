@@ -61,7 +61,7 @@ function fly(
   }
 }
 
-/** On the route cache, which feeds "Routes … flies"; last seen `daysAgo`. */
+/** On the route cache, which feeds "… routes"; last seen `daysAgo`. */
 function route(fn: string, [from, to]: Pair, daysAgo = 0, times = 20) {
   db.query(
     `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)

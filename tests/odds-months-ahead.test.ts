@@ -55,6 +55,26 @@ function seeded(listedAgo: (i: number) => number): Database {
   return db;
 }
 
+/** Ten days of 330 other numbers in the log, a third of them on other routes
+ * from today on. UA100 has flown none since. */
+function logMove(db: Database) {
+  const pairs = ["DEN-BOI", "ORD-LGA", "IAH-MSY", "EWR-BOS", "SFO-GEG", "LGA-CLT", "MSY-MCO"];
+  const midnight = now - (now % DAY_SEC);
+  const log = db.query(
+    `INSERT INTO flight_assignment_log
+       (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+        starlink, departure_time, arrival_time, first_seen, last_seen)
+     VALUES ('UA', ?1, ?2, ?3, ?4, 'N2001', 1, ?5, ?5 + 7200, ?5 - 86400, ?6)`
+  );
+  for (let d = -7; d <= 2; d++) {
+    for (let n = 0; n < 330; n++) {
+      const [from, to] = pairs[(n + (d >= 0 && n % 3 === 0 ? 3 : 0)) % pairs.length].split("-");
+      const dep = midnight + d * DAY_SEC + 19 * 3600;
+      log.run(`UA${3300 + n}`, day(d), from, to, dep, Math.min(dep, now));
+    }
+  }
+}
+
 let db: Database;
 let app: ReturnType<typeof createApp>;
 beforeAll(() => {
@@ -133,6 +153,18 @@ describe("odds for a United flight months ahead", () => {
     expect(shownOdds(other)).toBeLessThan(60);
     expect(other).toContain("so they're unsure for this route.");
     expect(other).not.toContain(NOTE);
+  });
+
+  test("nor odds that a move of many numbers may have left on an old route", async () => {
+    const moved = seeded((i) => (i < 60 ? 1 + (i % 29) : 40 + (i % 200)));
+    try {
+      logMove(moved);
+      const text = await card("UA100", 165, createApp(moved));
+      expect(text).toContain("These odds may be for its old route.");
+      expect(text).not.toContain(NOTE);
+    } finally {
+      moved.close();
+    }
   });
 
   test("nor any once installs have stopped", async () => {
