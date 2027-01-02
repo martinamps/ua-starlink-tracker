@@ -73,6 +73,13 @@ import {
 import { meterHtml } from "./meter";
 import { oddsNoteHtml } from "./odds-note";
 import { shareControlHtml } from "./share";
+import {
+  UNLIKELY,
+  type UsualPlane,
+  usualPlaneBasis,
+  usualPlaneBrief,
+  usualPlaneWhy,
+} from "./usual-plane";
 
 interface WireFlight {
   tail_number?: string | null;
@@ -374,6 +381,11 @@ export interface AnswerContext {
    * may have, to another route (src/outlook/renumbering.ts), or for one whose
    * odds go by its other routes alone (offRouteNote); absent elsewhere. */
   movedNote?: string;
+  /** Said in place of a forecast's figure, and why: the flight nearly always
+   * gets a type without Starlink (src/api/usual-plane.ts). By leg ("SFO-EWR")
+   * too, for those whose plane we don't know. Absent elsewhere. */
+  usualPlane?: UsualPlane;
+  usualPlanes?: Record<string, UsualPlane>;
   /** The legs' own odds of a number asked with no airport, in place of a
    * forecast's one figure where they are far apart (legsApart); absent elsewhere. */
   legOdds?: LegOdds[];
@@ -435,8 +447,10 @@ export interface FlightAnswer {
    * preview: all beside a no's, and beside a yes's those that may not fly.
    * Beside a flight we haven't seen: what is true if it flies. */
   rest?: string;
-  /** A forecast's figure as its headline prints it ("74%", "<1%"). */
+  /** A forecast's figure as its headline prints it ("74%", "<1%"). Kept where
+   * the headline says "Unlikely" in its place (`unlikely`). */
   odds?: string;
+  unlikely?: true;
   /** The flights of the date whose planes we don't know, named with the others
    * beside a yes or no: a look-up of the number may settle them. */
   unknownLegs?: Array<{ origin: string; destination: string }>;
@@ -623,6 +637,10 @@ const flightPair = (f: WireFlight): Pair | null => {
 
 const pairLabel = (p: Pair) => `${p.origin} → ${p.destination}`;
 const samePair = (a: Pair, b: Pair) => a.origin === b.origin && a.destination === b.destination;
+
+/** The plane a leg nearly always gets, where none of its type has Starlink. */
+const usualPlaneOf = (l: Pair, ctx: AnswerContext): UsualPlane | undefined =>
+  ctx.usualPlanes?.[`${l.origin}-${l.destination}`];
 
 /**
  * How each flight's leg reads in the answer. One leg held twice that date on
@@ -1010,9 +1028,12 @@ const mayFlyLines = (others: DayLeg[], ctx: AnswerContext): string =>
     .filter(mayFly)
     .map((l) => {
       const day = monthDay(ctx.date, ctx.nowSec);
-      const then = l.odds
-        ? `If it does on ${day}, the chance of Starlink is ${flightPhrase(l.odds.probability, l.odds.n_observations)}.`
-        : `We have no aircraft for that leg on ${day} yet.`;
+      const unlikely = usualPlaneOf(l, ctx);
+      const then = unlikely
+        ? `If it does on ${day}, Starlink is unlikely: it's ${usualPlaneBrief(unlikely)}.`
+        : l.odds
+          ? `If it does on ${day}, the chance of Starlink is ${flightPhrase(l.odds.probability, l.odds.n_observations)}.`
+          : `We have no aircraft for that leg on ${day} yet.`;
       return ` <p data-may-fly class="mt-3 text-sm text-secondary">${wholeDates(esc(`${ctx.flightNumber} also flies ${pairLabel(l)} on some days. ${then}`))} <a href="${esc(legHref(l, ctx))}" rel="nofollow" class="text-accent hover:underline">Check ${esc(pairLabel(l))}</a></p>`;
     })
     .join("");
@@ -1045,7 +1066,14 @@ function otherLegsHtml(legs: DayLeg[], ctx: AnswerContext, top = false): string 
             ]
           : []),
         ...(l.odds
-          ? [row("Odds", esc(`${capitalize(oddsWords(l.odds))}${l.dated ? "" : ", if it flies"}`))]
+          ? [
+              row(
+                "Odds",
+                esc(
+                  `${usualPlaneOf(l, ctx) ? UNLIKELY : capitalize(oddsWords(l.odds))}${l.dated ? "" : ", if it flies"}`
+                )
+              ),
+            ]
           : []),
       ];
       const why =
@@ -1177,9 +1205,10 @@ export function routeLine(
     return none("no_route");
   }
   // On its route a leg listed under the answer is held to its own odds.
-  const own = ctx.legOdds?.find(
+  const leg = ctx.legOdds?.find(
     (l) => l.origin === route.origin && l.destination === route.destination
-  )?.probability;
+  );
+  const own = leg?.usualPlane ? 0 : leg?.probability;
   // Nothing reads as better than "over 99%", though another's 100% is more.
   const beats = (p: number, odds: number) => odds <= 0.99 && p > odds;
   const n =
@@ -1459,7 +1488,7 @@ function ownOdds(l: DayLeg, ctx: AnswerContext): DayLeg["odds"] | null {
 /** A leg of the date as its row at the top of the card. */
 function legAnswer(l: DayLeg, ctx: AnswerContext, words: LegWords): LegAnswer {
   const over = legOver(l, ctx);
-  const said = (): Said => {
+  const said = (): Said & Pick<LegAnswer, "detail"> => {
     if (l.cancelled) return { word: l.confirmed ? "Cancelled" : "May be cancelled" };
     if (l.starlink) return words.yes(l);
     if (l.unconfirmed) return { word: "Not confirmed" };
@@ -1467,8 +1496,9 @@ function legAnswer(l: DayLeg, ctx: AnswerContext, words: LegWords): LegAnswer {
     if (l.tail) return { word: ctx.wholeTypes ? "Not on our list" : "Not checked" };
     if (l.left) return { word: "Has left" };
     const odds = over ? null : ownOdds(l, ctx);
-    return odds ? oddsWord(odds) : { word: "Not known" };
+    return odds ? oddsWord({ ...odds, usualPlane: usualPlaneOf(l, ctx) }) : { word: "Not known" };
   };
+  const row = said();
   const unknown = over
     ? "no plane on record"
     : l.dated
@@ -1478,11 +1508,12 @@ function legAnswer(l: DayLeg, ctx: AnswerContext, words: LegWords): LegAnswer {
     l.departure_time ? departs(l.departure_time, l.origin, ctx).time : "",
     l.tail && (l.left || hasLeft(ctx, l.origin, l.tail)) ? "has left" : "",
     l.tail || l.cancelled || l.left ? "" : unknown,
+    row.detail ?? "",
   ].filter(Boolean);
   return {
     origin: l.origin,
     destination: l.destination,
-    ...said(),
+    ...row,
     ...(detail.length > 0 ? { detail: detail.join(", ") } : {}),
   };
 }
@@ -1537,9 +1568,9 @@ export function legOddsRows(
     const pair = { origin: l.origin, destination: l.destination };
     const cancelled = off(l);
     if (cancelled) return { ...pair, word: cancelled.confirmed ? "Cancelled" : "May be cancelled" };
-    const { probability, n_observations } = l;
+    const { probability, n_observations, usualPlane } = l;
     if (probability === null) return { ...pair, word: "Not known" };
-    return { ...pair, ...oddsWord({ probability, n_observations }) };
+    return { ...pair, ...oddsWord({ probability, n_observations, usualPlane }) };
   });
 }
 
@@ -1566,7 +1597,15 @@ export function foundLeg(
   ctx: AnswerContext
 ): LegAnswer | null {
   if (body.leg?.match === "unscoped") return null;
-  const own = { ...ctx, leg, dayLegs: undefined, legOdds: undefined, cities: undefined };
+  const usualPlane = usualPlaneOf(leg, ctx);
+  const own = {
+    ...ctx,
+    leg,
+    usualPlane,
+    dayLegs: undefined,
+    legOdds: undefined,
+    cities: undefined,
+  };
   const answer = answerCard(body, own);
   if (answer.noLegs || answer.yesLegs) return null;
   const pair = { origin: leg.origin, destination: leg.destination };
@@ -1576,8 +1615,16 @@ export function foundLeg(
   const p = body.prediction;
   if (!answer.firm) {
     if (!p || !answer.odds) return null;
-    const odds = { probability: p.probability, n_observations: p.n_observations ?? 0 };
-    return { ...pair, ...oddsWord(odds), detail: "no plane yet" };
+    const odds = oddsWord({
+      probability: p.probability,
+      n_observations: p.n_observations ?? 0,
+      ...(answer.unlikely ? { usualPlane } : {}),
+    });
+    return {
+      ...pair,
+      ...odds,
+      detail: ["no plane yet", odds.detail].filter(Boolean).join(", "),
+    };
   }
   const flight = body.flights?.[0];
   const segment = body.fallback?.segments?.[0];
@@ -2151,13 +2198,16 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       ),
     };
   }
-  const tone: AnswerTone = typeRule ? "yes" : probTier(pred.probability);
+  const byPlanes = body.confidence === "predicted" && !body.assignment?.tail_number;
+  const usual = byPlanes ? ctx.usualPlane : undefined;
+  const tone: AnswerTone = typeRule ? "yes" : usual ? "unlikely" : probTier(pred.probability);
   const headline = typeRule
     ? `Yes — every aircraft that flies ${fn} has Starlink`
-    : `${capitalize(flightPhrase(pred.probability, n))} chance ${on} has Starlink`;
+    : usual
+      ? `${UNLIKELY} that ${on} has Starlink`
+      : `${capitalize(flightPhrase(pred.probability, n))} chance ${on} has Starlink`;
   // The headline already gives the number, so the API's "~N% Starlink probability:" lead goes.
   // Beside odds alone: a type's share, or a named plane, answers another way.
-  const byPlanes = body.confidence === "predicted" && !body.assignment?.tail_number;
   const top = byPlanes ? legOddsTop(pred.probability, body, ctx) : null;
   const newNumber = byPlanes && n === 0;
   const unseen = newNumber && ctx.unseen?.lastSeen === null;
@@ -2171,17 +2221,20 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
             ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
             : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`))
       : capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
-  const note = cardNote(body, ctx);
+  const note = cardNote(body, usual ? { ...ctx, lowOddsNote: undefined } : ctx);
   const partner = body.partner_note
     ? `<p class="mt-3 text-sm text-secondary">${esc(body.partner_note)}</p>`
     : "";
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
-    : `${top ? "" : probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>${partner}`;
-  const next = typeRule ? null : routeLine(ctx, { odds: pred.probability });
+    : usual && !top
+      ? `<p class="mt-2 text-primary text-pretty">${esc(usualPlaneWhy("It", usual))}</p> <p class="mt-2 text-sm text-secondary">${esc(usualPlaneBasis(usual))} ${esc(note)}</p>${partner}`
+      : `${top ? "" : probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>${partner}`;
+  const next = typeRule ? null : routeLine(ctx, { odds: usual ? 0 : pred.probability });
+  // What a move of the numbers did to the odds: this answer counts none from before it.
   const moved =
-    ctx.movedNote && byPlanes && !newNumber
+    ctx.movedNote && byPlanes && !newNumber && !usual
       ? `<p class="mt-3 text-sm text-secondary">${esc(ctx.movedNote)}</p>`
       : "";
   const planes = byPlanes ? oddsNoteHtml(ctx.oddsNote, "mt-3 text-sm text-secondary") : "";
@@ -2204,6 +2257,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
         html,
         firm: false,
         odds: flightLabel(pred.probability, n),
+        ...(usual ? { unlikely: true } : {}),
         ...missOf(next),
       };
 }

@@ -46,7 +46,7 @@ const rowsIn = (html: string) =>
     return {
       leg: text.match(/[A-Z]{3} → [A-Z]{3}/)?.[0],
       text,
-      odds: text.match(/(?:<1|>99|\d+)%/)?.[0],
+      odds: text.match(/(?:<1|>99|\d+)%|Unlikely/)?.[0],
       href: li.match(/href="([^"]+)"/)?.[1].replaceAll("&amp;", "&") ?? "",
     };
   });
@@ -430,9 +430,10 @@ describe("tomorrow, with the planes' schedules read (synthetic)", () => {
     { from: "EWR", to: "DEN", hour: 28, tails: ["N111UA", "N900UA"] },
   ];
   // Far apart as a rule, and close once lowered for want of a planned plane.
+  const A319 = "N900UA";
   const CLOSE = [
-    { from: "ORD", to: "SFO", hour: 16, tails: ["N900UA", "N111UA", "N900UA"] },
-    { from: "SFO", to: "EWR", hour: 22, tails: ["N900UA"] },
+    { from: "ORD", to: "SFO", hour: 16, tails: ["N900UA", "N111UA"] },
+    { from: "SFO", to: "EWR", hour: 22, tails: ["N902UA", "N902UA", ...Array(7).fill(A319)] },
   ];
   let db: Database;
 
@@ -469,6 +470,8 @@ describe("tomorrow, with the planes' schedules read (synthetic)", () => {
       addFleet(db, t, "confirmed", { aircraftType: type });
     }
     addFleet(db, "N900UA", "negative", { aircraftType: "Airbus A319-131", verifiedWifi: "None" });
+    // Of the Starlink plane's own type, so that a leg with both doesn't read "Unlikely".
+    addFleet(db, "N902UA", "negative", { aircraftType: "Boeing 737-900", verifiedWifi: "None" });
     for (const [fn, legs] of Object.entries({ UA1003: LEGS, UA1004: CLOSE }))
       for (const { from, to } of legs)
         db.query(
@@ -502,15 +505,15 @@ describe("tomorrow, with the planes' schedules read (synthetic)", () => {
     };
   const own = async (from: string, to: string) =>
     (await page(`/check-flight/UA1003/${DATE}?origin=${from}&destination=${to}`)).match(
-      />(?:About )?((?:\d+|&lt;1|&gt;99)%) chance/
+      />(?:About )?((?:\d+|&lt;1|&gt;99)%(?= chance)|Unlikely(?= that))/
     )?.[1];
 
   test("odds lowered for want of a planned plane are lowered on the list too", async () => {
     const html = await page(`/check-flight/UA1003/${DATE}`);
     const rows = listed(html);
     expect(rows).toHaveLength(3);
-    // A leg no Starlink plane ever flew is on it as well.
-    expect(rows.map((r) => r.odds)).toContain("0%");
+    // A leg that only ever gets an A319 is on it as well.
+    expect(rows.map((r) => r.odds)).toContain("Unlikely");
     for (const { from, to, odds } of rows) expect(odds, from).toBe(await own(from, to));
     // The page hands its re-check the usual figure, for a plane we can't place.
     const lowered = sent(html).legOdds?.filter((l) => l.usual !== undefined) ?? [];
@@ -536,7 +539,7 @@ describe("tomorrow, with the planes' schedules read (synthetic)", () => {
     expect(legOdds[0].usual).toBeGreaterThan(0.2);
   });
 
-  test("beside a yes, a no that may turn and a leg at 0% read as on their own pages", async () => {
+  test("beside a yes, a no that may turn and a leg that gets A319s read as on their own pages", async () => {
     addFleet(db, "N901UA", "negative", { aircraftType: "Boeing 737-824", verifiedWifi: "Viasat" });
     const down = (fn: string, from: string, to: string, hour: number, tail: string) =>
       db
@@ -566,8 +569,8 @@ describe("tomorrow, with the planes' schedules read (synthetic)", () => {
     expect(no.own).toContain("planned so far");
     expect(no.row).toEndWith("Not so far can change");
     const none = await card("UA1008");
-    expect(none.own).toStartWith("0% chance");
-    expect(none.row).toEndWith("0% chance");
+    expect(none.own).toStartWith("Unlikely that UA1008");
+    expect(none.row).toEndWith("Unlikely");
   });
 
   test("a date that opens on a cancelled leg gets no list", async () => {

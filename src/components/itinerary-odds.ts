@@ -13,14 +13,18 @@ import { SURE_FROM } from "./ui/format";
 interface OddsLeg {
   probability: number;
   confirmed?: boolean;
+  /** Its flight page says "Unlikely" in place of odds. */
+  usual_plane?: unknown;
 }
 
 /** The leg's plane is assigned, verified and likely enough to stay. */
 export const legReadsYes = (leg: OddsLeg): boolean =>
   leg.confirmed === true && leg.probability >= SURE_FROM;
 
+/** A leg that reads "Unlikely" adds nothing to a trip's chance: its own odds
+ * are not shown, and a headline that counted them could not be followed. */
 export const shownLegProbability = (leg: OddsLeg): number =>
-  legReadsYes(leg) ? 1 : leg.probability;
+  legReadsYes(leg) ? 1 : leg.usual_plane ? 0 : leg.probability;
 
 export const everyLegReadsYes = (legs: readonly OddsLeg[]): boolean =>
   legs.length > 0 && legs.every(legReadsYes);

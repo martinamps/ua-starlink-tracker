@@ -155,6 +155,8 @@ beforeEach(() => {
   add(STARLINK, "Airbus A321-271NX", true);
   add("N333UA", "Embraer E175LR", true);
   add(PLAIN, "Boeing 757-224", false);
+  // One 757 has it, so that a leg on the other still reads as odds.
+  add("N444UA", "Boeing 757-224", true);
 });
 
 describe("a number that lost the first half of its flight", () => {

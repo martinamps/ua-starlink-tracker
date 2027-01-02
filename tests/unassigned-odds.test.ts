@@ -724,6 +724,9 @@ describe.each([
   test("the calendar entry of two legs far apart: each leg's, and the page's reason", async () => {
     const other: Flight = { fn: FLIGHT.fn, pair: ["SEA", "GEG"], hour: 22 };
     for (let d = -10; d <= -1; d++) log(other, d, "N900UA");
+    // One A319 has it, so that the page gives the leg's odds, as the entry does.
+    addPlane(db, "N901UA", "Starlink", { aircraft: "Airbus A319-131" });
+    addFleet(db, "N901UA", "confirmed", { aircraftType: "Airbus A319-131" });
     const html = await page(DATED);
     const rows = legRows(html).map((row) => /(\w{3} → \w{3}) (.*)/.exec(row)?.slice(1) ?? []);
     expect(rows.map(([leg]) => leg)).toEqual(["SLC → SEA", "SEA → GEG"]);

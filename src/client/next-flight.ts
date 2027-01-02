@@ -37,6 +37,7 @@ import {
   SHARE_LEAD,
   renderFlightAnswer,
 } from "./flight-answer";
+import { UNLIKELY } from "./usual-plane";
 import { type AnswerKind, answerKind } from "./view-count";
 
 /** What the page sends for the look-up; the rest of a dated page's context
@@ -55,6 +56,7 @@ export interface NextFlightAsk
     | "dayLegs"
     | "leftOn"
     | "unseen"
+    | "usualPlane"
   > {
   next: UnheldDeparture;
 }
@@ -230,8 +232,9 @@ export function chanceWord(
 ): string | null {
   const p = body.prediction;
   if (!p || typeof p.probability !== "number") return null;
-  const { odds, firm, tone } = dayAnswer(ask, body, nowSec);
+  const { odds, firm, tone, unlikely } = dayAnswer(ask, body, nowSec);
   if (firm) return null;
+  if (unlikely) return UNLIKELY;
   // The airline's own count has none connected: the page says "Not yet". By our
   // rule for the type, one that never gets it, it is a plain no.
   if (p.probability <= 0 && body.airline_count) return NONE_YET;

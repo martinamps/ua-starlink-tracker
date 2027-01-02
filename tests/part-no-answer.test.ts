@@ -265,7 +265,9 @@ describe("the dated page of a day whose no is for one leg", () => {
   test("the other flights it lists are on the leg with no Starlink, not one that may fly", async () => {
     const p = await dated("UA1655");
     expect(p.heading).toMatch(withDay(/^No Starlink on UA1655 MCO → SFO on <day>$/, DATE));
-    expect(p.rows[0]).toMatch(/LAX → MCO · no schedule or plane yet 0% chance$/);
+    expect(p.rows[0]).toMatch(
+      /LAX → MCO · no schedule or plane yet, nearly always .* none with Starlink Unlikely$/
+    );
     expect(p.text).toContain("Other MCO → SFO flights");
     expect(p.text).not.toContain("Other LAX → MCO flights");
     expect(p.flights).toEqual(["MCO-SFO", "LAX-MCO"]);

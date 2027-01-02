@@ -10,6 +10,7 @@ import type {
   RouteNext,
 } from "../../client/flight-answer";
 import type { NextFlightAnswer } from "../../client/next-flight";
+import type { UsualPlane } from "../../client/usual-plane";
 import type { RouteUnread } from "../../observability/view-words";
 import type { TypeOutlookRef } from "../outlook-copy";
 import type { UnseenFlight, UnseenRoute } from "./unseen";
@@ -221,6 +222,10 @@ export interface FlightFacts {
     /** For a route the number has just got: how few flights the odds rest on. */
     fewNote?: string;
   } | null;
+  /** The undated page says "Unlikely" in place of `prediction`'s odds: the
+   * flight nearly always gets a type without Starlink (src/api/usual-plane.ts).
+   * Set for the page alone, as on a dated answer. */
+  usualPlane?: UsualPlane;
   /** For carriers whose flight-number band fixes the aircraft type (AS800–999
    * on Hawaiian widebodies): that band's Starlink share, the API's "type" answer. */
   typeRule?: {
@@ -426,6 +431,12 @@ export interface DatedAnswer {
   /** Why the odds are lower than the flight's usual ones: no Starlink plane is
    * down to fly it (src/outlook/unassigned-odds.ts). */
   lowOddsNote?: string;
+  /** The page says "Unlikely" in place of the odds (src/api/usual-plane.ts):
+   * for the whole ask, and by leg ("SFO-EWR") for those whose plane we don't
+   * know. Set for the page alone: its title, description and share picture
+   * keep the odds. */
+  usualPlane?: UsualPlane;
+  usualPlanes?: Record<string, UsualPlane>;
 }
 
 /** "gained"/"lost" when one side is known to have Starlink and the other known

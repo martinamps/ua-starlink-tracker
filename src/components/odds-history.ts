@@ -11,7 +11,8 @@
  */
 import type { RouteFlightHistory, RouteFlightRow } from "../api/route-flights";
 import { esc } from "../client/esc";
-import { oddsBasis, oddsCell, oddsTone } from "./route-flights-copy";
+import { usualPlaneBasis } from "../client/usual-plane";
+import { forecastCell, oddsBasis, oddsCell, oddsTone } from "./route-flights-copy";
 import { EYEBROW_TEXT } from "./ui/box-classes";
 import { monthDay } from "./ui/format";
 import { TONE_TEXT } from "./ui/tone-classes";
@@ -23,7 +24,7 @@ const TREND = {
 
 function trendHtml(row: RouteFlightRow): string {
   // A trend is the usual odds': none beside odds lowered for one day.
-  if (!row.trend || row.usual_probability !== undefined) return "";
+  if (!row.trend || row.usual_probability !== undefined || row.usual_plane) return "";
   const t = TREND[row.trend];
   return `<span class="ml-0.5" aria-hidden="true">${t.arrow}</span><span class="sr-only">, ${t.words}</span>`;
 }
@@ -78,6 +79,7 @@ function methodLine(row: RouteFlightRow, h: RouteFlightHistory): string {
   if (row.basis === "aircraft_type") {
     return "Few flights seen; odds follow its aircraft types.";
   }
+  if (row.usual_plane) return usualPlaneBasis(row.usual_plane);
   if (row.odds_note) return row.odds_note;
   const base = "Weighted toward recent flights.";
   if (!row.trend) return base;
@@ -105,8 +107,9 @@ export function oddsCardBody(row: RouteFlightRow, h: RouteFlightHistory): string
 function detailHtml(row: RouteFlightRow): string {
   const basis = esc(oddsBasis(row));
   if (!row.assignment || row.probability === null) return basis;
-  const own = row.basis === "flight_history" && !row.fleet_share && !row.flown_share;
-  return `other\u00a0days\u00a0${esc(row.odds_label)}${own ? "" : ` · ${basis}`}`;
+  const own =
+    row.basis === "flight_history" && !row.fleet_share && !row.flown_share && !row.usual_plane;
+  return `other\u00a0days\u00a0${esc(forecastCell(row))}${own ? "" : ` · ${basis}`}`;
 }
 
 /** The odds cell's inner markup; with a history, a button that opens its card.

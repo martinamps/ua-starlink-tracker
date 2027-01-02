@@ -12,7 +12,7 @@ import {
   followSentence,
 } from "./outlook-copy";
 import { RouteFlightsSection, type UnusedDate } from "./route-flights";
-import { bestOddsRow, stillFlying, upcomingStarlink } from "./route-flights-copy";
+import { bestOddsRow, rankForecast, stillFlying, upcomingStarlink } from "./route-flights-copy";
 import { fmt, monthDay, monthYear, pct, probTier } from "./ui/format";
 import { Meter } from "./ui/meter";
 
@@ -143,7 +143,7 @@ export function noLikelyNonstop(board: RouteFlightBoard): boolean {
   return (
     board.flights.some(knownRow) &&
     upcomingStarlink(board).length === 0 &&
-    !board.flights.some((f) => f.probability !== null && probTier(f.probability) === "likely")
+    !board.flights.some((f) => probTier(rankForecast(f)) === "likely")
   );
 }
 

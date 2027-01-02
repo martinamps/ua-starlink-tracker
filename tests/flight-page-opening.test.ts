@@ -123,6 +123,9 @@ beforeAll(() => {
   });
   addFleet(db, "N222UA", "negative", { aircraftType: "Boeing 757-224" });
   addFleet(db, "N444UA", "negative", { aircraftType: "Boeing 757-224" });
+  // One 757 has it, so that a leg on the others still opens with its odds.
+  addPlane(db, "N555UA", "Starlink", { aircraft: "Boeing 757-224" });
+  addFleet(db, "N555UA", "confirmed", { aircraftType: "Boeing 757-224" });
   addPlane(db, "N333UA", "Starlink", { aircraft: "Airbus A321-271NX" });
   addFleet(db, "N333UA", "confirmed", {
     verifiedWifi: "Starlink",
@@ -297,7 +300,7 @@ describe("an undated page asked about one leg", () => {
     const leg = opening(await html("/check-flight/UA700?origin=DEN&destination=ORD"));
     expect(whole).toContain("UA700 covers two flights.");
     expect(leg.match(ODDS)?.[1]).not.toBe(predictFlightFigure());
-    expect(legRows(whole)[1]).toEndWith(` ${leg.match(ODDS)?.[1]} chance`);
+    expect(legRows(whole)[1].toLowerCase()).toEndWith(` ${leg.match(ODDS)?.[1]} chance`);
     expect(whole).toMatch(/The chances weigh recent UA700 flights, as of [A-Z][a-z]+ \d{1,2}, /);
   });
 });

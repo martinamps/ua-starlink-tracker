@@ -16,6 +16,7 @@ import {
   legCities,
   legsApart,
 } from "../../client/leg-odds";
+import { UNLIKELY, usualPlaneBrief } from "../../client/usual-plane";
 import { airportTimezone, localDateISO } from "../../utils/airport-tz";
 import { LINK } from "../layout";
 import { capitalize, flightPhrase } from "../ui/format";
@@ -244,6 +245,7 @@ function LegRow({
   lookedUp?: UnheldDeparture | null;
 }) {
   const odds = l.probability === null ? null : flightPhrase(l.probability, l.n_observations);
+  const why = l.usualPlane ? `${capitalize(usualPlaneBrief(l.usualPlane))}.` : l.fewNote;
   return (
     <li data-leg={`${l.origin}-${l.destination}`} className="px-4 py-3">
       <a href={legLineHref(flightNumber, l)} rel="nofollow" className="group block">
@@ -291,10 +293,10 @@ function LegRow({
       <div className={LINE}>
         {lines.length > 0 && <OtherDates />}
         <strong className={`${SAID} font-semibold text-primary`}>
-          {odds ? `${capitalize(odds)} chance` : "Not known"}
+          {l.usualPlane ? UNLIKELY : odds ? `${capitalize(odds)} chance` : "Not known"}
         </strong>
       </div>
-      {l.fewNote ? <p className="mt-1 text-sm text-muted text-pretty">{` ${l.fewNote}`}</p> : null}
+      {why ? <p className="mt-1 text-sm text-muted text-pretty">{` ${why}`}</p> : null}
     </li>
   );
 }

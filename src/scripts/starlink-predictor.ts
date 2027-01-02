@@ -3739,7 +3739,7 @@ export function carrierRouteAnswer(
 // Itinerary planning (multi-stop graph search)
 // ============================================================================
 
-const MIN_LEG_PROBABILITY = 0.3;
+export const MIN_LEG_PROBABILITY = 0.3;
 
 // Probability for confirmed near-term Starlink assignments (same-day in
 // upcoming_flights, verified-Starlink tail) of the airlines whose assignments
@@ -9325,6 +9325,118 @@ export function oddsConversion(
     day,
     new Date(nowSec * 1000).toISOString().slice(0, 10)
   );
+}
+
+/** What usualPlane counts: its departures on the leg in this many days. */
+export const USUAL_PLANE_DAYS = 28;
+/** The fewest of them that say what it usually gets. */
+const USUAL_PLANE_MIN = 4;
+/** "Nearly always": the share of them on types without Starlink. */
+const USUAL_PLANE_SHARE = 0.85;
+/** Past this many days ahead it says nothing: at 45, a quarter of the flights
+ * it spoke for had Starlink. */
+const USUAL_PLANE_MAX_DAYS = 30;
+/** And past this many, that the plane can change by then: a change of flight
+ * numbers shows in our records only about two days before it. */
+const USUAL_PLANE_SURE_DAYS = 2;
+
+/** The plane a leg nearly always gets, where none of its type has Starlink. */
+export interface UsualFamilies {
+  /** Those types, the one seen most first. */
+  families: string[];
+  /** Departures counted, and those of them on these types. */
+  seen: number;
+  without: number;
+  /** Counted from this day on alone, when the airline changed its flight numbers. */
+  since?: string;
+  /** The date is far enough ahead for the plane to change by then. */
+  mayChange?: true;
+}
+
+/**
+ * Whether a leg nearly always gets a type of which no United plane has
+ * Starlink, for a page to say "Unlikely" in place of the odds. Those are
+ * pulled toward the average of the planes that could stand in, and read "about
+ * 23%" for a flight whose last eight planes were seven 757s and a 737-900.
+ *
+ * Counted against the government's files for October 2026 and the winter
+ * before, with today's Starlink planes: of the flights it speaks for, 2 in 100
+ * had Starlink two days ahead, 5 at three days, 7 a week, 11 two weeks and 19 a
+ * month ahead. In the first week of new flight numbers 7 had it two days ahead
+ * and 20 further out, so from three days on the page says that the plane can
+ * change. It counts nothing from before the last such change, is silent from
+ * the day of one still to come, and null for a number off the leg by `date`
+ * (null: no date asked).
+ */
+export function usualPlaneWithout(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string,
+  destination: string,
+  date: string | null,
+  nowSec = Math.floor(Date.now() / 1000)
+): UsualFamilies | null {
+  if (reader.scope !== "UA") return null;
+  const pair = `${origin}-${destination}`;
+  const today = departureLocalDate(origin, nowSec);
+  const ahead = date ? (Date.parse(date) - Date.parse(today)) / 86_400_000 : 0;
+  if (ahead > USUAL_PLANE_MAX_DAYS) return null;
+  const coming = numbersMoved(reader, date ?? today, nowSec);
+  if (coming && coming > today) return null;
+  if (onlyKnownBeforeMove(reader, flightNumber, pair, date, nowSec)) return null;
+  if (leftSinceListed(reader, flightNumber, pair, date, nowSec)) return null;
+  if (date && fliesInstead(reader, flightNumber, pair, date, nowSec)) return null;
+  const since = moveToPrice(reader, nowSec)?.day;
+  const { familyShare } = legFleet(reader);
+  const from = nowSec - USUAL_PLANE_DAYS * 86400;
+  const seen = planesSeenOnLeg(reader, flightNumber, pair, nowSec).filter(
+    (d) => d.t >= from && (!since || departureLocalDate(origin, d.t) >= since)
+  );
+  const counts = new Map<string, number>();
+  for (const { family } of seen) {
+    if (familyShare.get(family) === 0) counts.set(family, (counts.get(family) ?? 0) + 1);
+  }
+  const without = [...counts.values()].reduce((a, b) => a + b, 0);
+  if (seen.length < USUAL_PLANE_MIN || without < USUAL_PLANE_SHARE * seen.length) return null;
+  return {
+    families: [...counts]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([family]) => family),
+    seen: seen.length,
+    without,
+    ...(since && since > isoDateDaysAgo(USUAL_PLANE_DAYS, nowSec) ? { since } : {}),
+    ...(ahead > USUAL_PLANE_SURE_DAYS ? { mayChange: true } : {}),
+  };
+}
+
+/** The planes seen flying a leg: those its odds count, or, where the log holds
+ * no flight of it, the number's sightings whose airports fit it and none of the
+ * number's other legs. */
+function planesSeenOnLeg(
+  reader: ScopedReader,
+  flightNumber: string,
+  pair: string,
+  nowSec: number
+): Array<{ t: number; family: string }> {
+  const { origin, destination } = pairLeg(pair);
+  const own =
+    drawsSinceMove(reader, flightNumber, [pair], nowSec) ??
+    predictLegDraws(reader, flightNumber, origin, destination, nowSec);
+  if (own) return own.filter((d) => d.t <= nowSec && !d.planned);
+  const index = legIndex(reader);
+  const fleet = legFleet(reader);
+  const band = fleet.band(flightNumber);
+  const others = [
+    ...(index.legs.get(flightNumber) ?? []).map(pairOf),
+    ...(index.seenPairs?.(flightNumber) ?? []),
+  ].filter((other) => other !== pair);
+  return placedSightings(index, flightNumber, nowSec).flatMap((d) => {
+    const plane = fleet.tails.get(d.tail_number);
+    const onIt = seenOnRoute(d, pair) && !others.some((other) => seenOnRoute(d, other));
+    return plane && onIt && !(band && plane.fleet && plane.fleet !== band)
+      ? [{ t: d.first_seen, family: plane.family }]
+      : [];
+  });
 }
 
 /** A flight's odds no longer rest "mostly" on other planes at or above this weight share. */

@@ -9,6 +9,7 @@
 import { capitalize, flightPhrase } from "../components/ui/format";
 import { answerPath } from "./answer-path";
 import { esc } from "./esc";
+import { UNLIKELY, type UsualPlane, usualPlaneBrief } from "./usual-plane";
 
 export interface LegOdds {
   origin: string;
@@ -21,6 +22,9 @@ export interface LegOdds {
   usual?: number;
   /** For a route the number has just got: how few flights the odds rest on. */
   fewNote?: string;
+  /** The leg nearly always gets a type without Starlink: said in place of its
+   * odds. On the pages alone; a calendar entry's legs have none. */
+  usualPlane?: UsualPlane;
 }
 
 /** City names by airport code; a code with no name on record prints as itself. */
@@ -33,8 +37,13 @@ export const legCities = (l: Pick<LegOdds, "origin" | "destination">, cities: Ci
  * one figure, must be before that figure misleads. */
 const LEGS_APART = 0.2;
 
-/** Whether the legs' own odds are too far apart for the number's one `figure`. */
+/** Whether the legs' own odds are too far apart for the number's one `figure`.
+ * Legs that all read "Unlikely" are alike whatever their odds; one that does
+ * beside one that doesn't is not. */
 export function legsApart(figure: number, legs: readonly LegOdds[]): boolean {
+  const priced = legs.filter((l) => l.probability !== null);
+  const unlikely = priced.filter((l) => l.usualPlane).length;
+  if (unlikely > 0) return unlikely < priced.length;
   const figures = [figure, ...legs.flatMap((l) => l.probability ?? [])];
   return Math.max(...figures) - Math.min(...figures) >= LEGS_APART;
 }
@@ -66,10 +75,11 @@ export interface LegAnswer {
 export const oddsWord = (o: {
   probability: number;
   n_observations: number;
-}): Pick<LegAnswer, "word" | "note"> => ({
-  word: capitalize(flightPhrase(o.probability, o.n_observations)),
-  note: "chance",
-});
+  usualPlane?: UsualPlane;
+}): Pick<LegAnswer, "word" | "note" | "detail"> =>
+  o.usualPlane
+    ? { word: UNLIKELY, detail: usualPlaneBrief(o.usualPlane) }
+    : { word: capitalize(flightPhrase(o.probability, o.n_observations)), note: "chance" };
 
 /** A leg's row, found again by its `data-leg` when the page script looks its plane up. */
 export function legRowHtml(

@@ -25,8 +25,8 @@ export async function daySaid(
   for (const { href, next } of lines) {
     const page = await datedPage(next);
     if (!page || page.body.error) continue;
-    const { assignedLeg, dayLegs, leftOn, unseen, body } = page;
-    const asked = { ...ask(next), assignedLeg, dayLegs, leftOn, unseen };
+    const { assignedLeg, dayLegs, leftOn, unseen, usualPlane, body } = page;
+    const asked = { ...ask(next), assignedLeg, dayLegs, leftOn, unseen, usualPlane };
     const found = nextFlightAnswer(asked, body, nowSec);
     // Nothing under this line would tell the routes apart: it keeps its link.
     if (found?.word === EACH_ROUTE) continue;
