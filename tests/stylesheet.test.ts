@@ -338,6 +338,14 @@ describe("compiler coverage", () => {
   test("no rendered class is invisible to the source scanner", async () => {
     const sources = scannedSources();
     const misses: string[] = [];
+    // The pages share most of their classes: the 7 MB of source are searched
+    // once for each class, not again on every page.
+    const scanned = new Map<string, boolean>();
+    const isScanned = (token: string) => {
+      const known = scanned.get(token) ?? sources.includes(token);
+      scanned.set(token, known);
+      return known;
+    };
     for (const path of await sitemapPageShapes()) {
       const { text } = await bodyOf(app, path, HOST);
       const local = inlineStyleClasses(text);
@@ -346,7 +354,7 @@ describe("compiler coverage", () => {
         // it reads, or if the page ships its own rule for it. A class built at
         // runtime (`text-${x}-500`) satisfies neither and would silently lose
         // its styling — that is exactly what this catches.
-        if (!sources.includes(token) && !local.has(token)) misses.push(`${path}: ${token}`);
+        if (!isScanned(token) && !local.has(token)) misses.push(`${path}: ${token}`);
       }
     }
     expect(misses).toEqual([]);

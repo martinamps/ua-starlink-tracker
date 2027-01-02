@@ -111,7 +111,7 @@ interface Call {
 }
 
 interface Replayed {
-  /** One outcome per call, in the order given. */
+  /** One outcome per call, in the order given; none for a call `onlyFor` left out. */
   outcomes: Outcome[];
   /** When FR24 was asked, in ms from the start: the request path's slots only. */
   askedAtMs: number[];
@@ -128,7 +128,14 @@ const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
  */
 async function replay(
   calls: Call[],
-  opts: { updater?: boolean; updaterFromMs?: number; slotsAtMs?: number[] } = {}
+  opts: {
+    updater?: boolean;
+    updaterFromMs?: number;
+    slotsAtMs?: number[];
+    /** The calls whose outcomes are wanted, by place. Once each has its own, no
+     * later call is made: none can change an answer already given. */
+    onlyFor?: number[];
+  } = {}
 ): Promise<Replayed> {
   resetFr24SlotClock();
   let nowMs = T0_MS;
@@ -179,7 +186,9 @@ async function replay(
   }
   steps.sort((a, b) => a.atMs - b.atMs);
 
+  const answered = () => !!opts.onlyFor?.every((i) => outcomes[i] !== undefined);
   for (const step of steps) {
+    if (answered()) break;
     // Lookups that finish before this step free their caller's hand first.
     for (;;) {
       due.sort((a, b) => a.atMs - b.atMs);
@@ -282,8 +291,9 @@ async function personAtEachSecond(
     // The same flight asked again, as our page's own re-check does: kept only
     // when the first was refused, since a lookup given is joined, not repeated.
     if (opts.againMs) calls.push({ atMs: atMs + opts.againMs, asker: who, flight: "UA7" });
-    const { outcomes } = await replay(calls, opts);
-    const mine = outcomes.slice(calls.length - (opts.againMs ? 2 : 1));
+    const asks = opts.againMs ? [calls.length - 2, calls.length - 1] : [calls.length - 1];
+    const { outcomes } = await replay(calls, { ...opts, onlyFor: asks });
+    const mine = asks.map((i) => outcomes[i]);
     const got = mine.includes("asked") ? "asked" : mine[0];
     reasons[got] = (reasons[got] ?? 0) + 1;
     if (got !== "asked") shedAt.push(second);

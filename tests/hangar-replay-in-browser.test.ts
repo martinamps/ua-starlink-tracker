@@ -66,6 +66,9 @@ async function open(
     /** Leave the hangar where the page puts it, rather than scroll to it. */
     stay?: boolean;
     scale?: number;
+    /** Leave the page its own clock. Otherwise moveOn and playOnTo can move it:
+     * it keeps real time, and a run that takes 20 s to watch is over in one. */
+    ownClock?: boolean;
   } = {}
 ) {
   const desktop = (opts.viewport?.width ?? PHONE.width) >= 768;
@@ -86,6 +89,7 @@ async function open(
       [AUTO_SEEN_KEY, ago] as const
     );
   }
+  if (!opts.ownClock) await context.clock.install();
   context.setDefaultTimeout(5_000);
   context.setDefaultNavigationTimeout(10_000);
   await context.route(
@@ -110,6 +114,22 @@ async function open(
   }
   return { page, close: () => context.close() };
 }
+
+/**
+ * Moves the page's clock on by `ms`, firing every timer and animation
+ * frame (one each 16 ms) that falls due on the way, in order.
+ */
+const moveOn = (page: Page, ms: number) => page.clock.runFor(ms);
+
+/** Moves the page on until `there` holds in it, for at most `ms` on its clock. */
+async function playOnTo(page: Page, there: () => boolean, ms: number): Promise<void> {
+  for (let gone = 0; gone < ms; gone += 120) {
+    if (await page.evaluate(there)) return;
+    await moveOn(page, 120);
+  }
+  throw new Error(`not there ${ms} ms on: ${there}`);
+}
+const atReplay = () => document.querySelector(".js-replay-label")?.textContent === "Replay";
 
 const state = (page: Page) =>
   page.evaluate((id) => {
@@ -287,26 +307,22 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
 
       await scrub.fill("0");
       await t.page.click(".js-replay-play");
-      await t.page.waitForFunction(
-        () => document.querySelector(".js-replay-import")?.classList.contains("is-import"),
-        undefined,
-        { timeout: 10_000 }
+      await playOnTo(
+        t.page,
+        () => !!document.querySelector(".js-replay-import")?.classList.contains("is-import"),
+        10_000
       );
       const on = await state(t.page);
       expect(on.importNote).toBe(`Data import: ${IMPORTED} listed at once, fitted earlier`);
       expect(on.count).toBe(on.lit.toLocaleString("en-US"));
       // Held long enough to read: a second on, still that day.
-      await t.page.waitForTimeout(1_000);
+      await moveOn(t.page, 1_000);
       const held = await state(t.page);
       expect(held.date).toBe(on.date);
       expect(held.onImport).toBe(true);
       expect(held.label).toBe("Pause");
       // Then on to today, on the hangar's own count.
-      await t.page.waitForFunction(
-        () => document.querySelector(".js-replay-label")?.textContent === "Replay",
-        undefined,
-        { timeout: 20_000 }
-      );
+      await playOnTo(t.page, atReplay, 20_000);
       const end = await state(t.page);
       expect(end.date).toBe("Today");
       expect(end.noun).toBe("with Starlink");
@@ -498,11 +514,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
 
           // Played through once, January's in full: the same last frame.
           if (data.stop !== undefined) {
-            await t.page.waitForFunction(
-              () => document.querySelector(".js-replay-label")?.textContent === "Replay",
-              null,
-              { timeout: 25_000 }
-            );
+            await playOnTo(t.page, atReplay, 25_000);
             const s = await state(t.page);
             expect(s.scrub, where).toBe(end);
             expect(s.lit, where).toBe(litThrough(dayAt, end));
@@ -570,10 +582,32 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
     page.evaluate(() => document.querySelector(".js-replay-status")?.textContent ?? "");
   const toHangar = (page: Page) =>
     page.evaluate((id) => document.getElementById(id)?.scrollIntoView(), HANGAR_ID);
-  const settleBeyondDwell = (page: Page) => page.waitForTimeout(AUTO_DWELL_MS + 1_000);
+  /** Moves past the dwell, once the page has been told what is in view: a
+   * clock moved before its observer speaks would find no wait to end. */
+  const settleBeyondDwell = async (page: Page) => {
+    await page.evaluate(
+      (id) =>
+        new Promise<void>((told) => {
+          const grid = document.querySelector(`#${id} .fam-container`) as Element;
+          const mine = new IntersectionObserver(() => {
+            mine.disconnect();
+            told();
+          });
+          mine.observe(grid);
+        }),
+      HANGAR_ID
+    );
+    await moveOn(page, AUTO_DWELL_MS + 1_000);
+  };
 
   test("off screen at load, it waits; scrolled into view, it plays once on its own and hands the hangar back", async () => {
-    const t = await open("no-preference", "/fleet", undefined, { playedAgo: null, stay: true });
+    // The one whole run on the browser's own clock and frames, start to end.
+    const t = await open("no-preference", "/fleet", undefined, {
+      playedAgo: null,
+      stay: true,
+      ownClock: true,
+    });
+    const settleBeyondDwell = (page: Page) => page.waitForTimeout(AUTO_DWELL_MS + 1_000);
     try {
       const grid = await t.page.locator(`#${HANGAR_ID} .fam-container`).boundingBox();
       expect(grid?.y ?? 0).toBeGreaterThan(PHONE.height);
@@ -651,12 +685,12 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
       expect(paused.done).toBe(true);
       // Stopped by the reader, so now it is spoken.
       expect(await spoken(t.page)).toMatch(/aircraft (listed|with Starlink)\./);
-      await t.page.waitForTimeout(AUTO_SETTLE_MS);
+      await moveOn(t.page, AUTO_SETTLE_MS);
       expect((await state(t.page)).scrub).toBe(paused.scrub);
 
       // Played on by hand to today: a pressed play that finished, and it stays.
       await toEnd(t.page, paused.max - 5);
-      await t.page.waitForTimeout(AUTO_SETTLE_MS + 300);
+      await moveOn(t.page, AUTO_SETTLE_MS + 300);
       const end = await state(t.page);
       expect(end.replaying).toBe(true);
       expect(end.done).toBe(true);
@@ -775,7 +809,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
           () => document.querySelector(".js-replay-scrub")?.getAttribute("aria-valuetext") ?? ""
         )
       );
-      await page.waitForTimeout(100);
+      await moveOn(page, 100);
     }
     return seen;
   };
@@ -788,7 +822,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
       expect(await tabIntoBar(t.page, 1)).toContain("js-replay-play");
       expect(await tabIntoBar(t.page, 2)).toContain("js-replay-done");
       // Long enough for a run left to itself to end and hand the hangar back.
-      await t.page.waitForTimeout(24_000);
+      await moveOn(t.page, 24_000);
       const focus = await t.page.evaluate(() => {
         const el = document.activeElement as HTMLElement | null;
         return {
@@ -892,12 +926,11 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
         const rest = await measure();
         await waitLabel(t.page, "Pause", AUTO_DWELL_MS + 2_000);
         const samples = [];
-        const until = Date.now() + (sc.whole ? 28_000 : 1_500);
-        while (Date.now() < until) {
+        for (let gone = 0; gone < (sc.whole ? 28_000 : 1_500); gone += 120) {
           const m = await measure();
           samples.push(m);
           if (sc.whole && samples.length > 3 && !m.replaying) break;
-          await t.page.waitForTimeout(120);
+          await moveOn(t.page, 120);
         }
         for (const m of samples) {
           expect(
