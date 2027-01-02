@@ -248,6 +248,7 @@ import {
   withLeg,
   withLegNote,
 } from "../api/check-flight-core";
+import { withLaterInstalls } from "../api/far-date-note";
 import { askedLegFlown, pairOf, routesFlown } from "../api/flight-legs";
 import {
   buildHubRouteBoard,
@@ -6969,6 +6970,7 @@ async function datedShown(
       flightNumber,
       date,
       daysOut: verdict.window.daysOut,
+      ...withLaterInstalls(cfg, reader, verdict),
       ...(unfinished.length > 0 ? { unfinishedTypes: unfinished } : {}),
       ...(legParse.leg ? { leg: legParse.leg } : {}),
       // A note on a move of many numbers, further down, takes its place.

@@ -324,6 +324,9 @@ export interface AnswerContext {
   date: string;
   /** Whole UTC days from today to `date`; negative is past. */
   daysOut: number;
+  /** Said under a forecast for a date months ahead: the installs its odds leave
+   * out (src/api/far-date-note.ts); absent elsewhere. */
+  laterInstalls?: string;
   /** IANA zone of the flight's usual departure airport: its clock decides
    * whether `date` has passed and renders times when the body names no airport. */
   origin?: string | null;
@@ -1635,10 +1638,13 @@ export function forecastNote(body: CheckFlightBody, ctx: AnswerContext): string 
   );
 }
 
-/** forecastNote as the card prints it. A date not on sale yet has its own
- * words there; the meta description keeps the sentence for every date. */
+/** forecastNote as the card prints it, after the installs its odds leave out. A
+ * date not on sale yet has its own words there; the meta description keeps the
+ * sentence for every date. */
 const cardNote = (body: CheckFlightBody, ctx: AnswerContext): string =>
-  notOnSale(ctx) ? NOT_ON_SALE_NOTE : forecastNote(body, ctx);
+  notOnSale(ctx)
+    ? NOT_ON_SALE_NOTE
+    : `${ctx.laterInstalls ? `${ctx.laterInstalls} ` : ""}${forecastNote(body, ctx)}`;
 
 /**
  * An answer that rests on the airline's own count at either end of it: none

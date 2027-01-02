@@ -376,6 +376,9 @@ export interface DatedAnswer {
   flightNumber: string;
   date: string;
   daysOut: number;
+  /** Said under odds for a date months ahead: the installs they leave out
+   * (src/api/far-date-note.ts). */
+  laterInstalls?: string;
   /** Aircraft families that count by their type and are not whole today
    * (getUnfinishedTypes), so the card never says "every one"; absent for none. */
   unfinishedTypes?: string[];
