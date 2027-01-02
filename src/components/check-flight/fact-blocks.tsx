@@ -196,7 +196,7 @@ export function FlightFactBlocks({
             {outlook && (
               <p id="type-outlook">
                 {countSentence(outlook.outlook, `${outlook.airline} ${outlook.short}s`)}{" "}
-                {followSentence(outlook.outlook, outlook.airline, outlook.now)}
+                {followSentence(outlook)}
               </p>
             )}{" "}
             {account && (

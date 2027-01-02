@@ -9,6 +9,8 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getListQuietSince } from "../src/database/count-date";
+import { setMeta } from "../src/database/database";
+import { recordSourceSuccess } from "../src/database/source-health";
 import { metrics } from "../src/observability/metrics";
 import { checkListGrowth } from "../src/scripts/list-notice";
 import { addPlane, makeFreshDb, openFileDb } from "./helpers";
@@ -106,6 +108,41 @@ describe("a list that stands still", () => {
       db.close();
       for (const side of ["", "-wal", "-shm"]) rmSync(`${path}${side}`, { force: true });
     }
+  });
+
+  test("a list read for the last time a week after it grew is told once, and stays open", async () => {
+    const db = makeFreshDb();
+    joins(db);
+    setMeta(db, "lastUpdated", new Date(START).toISOString(), "UA");
+    const box = slack();
+    // Every read up to the 3rd succeeds, and none after it.
+    await run(
+      () => db,
+      box,
+      at("2027-01-06T14:00:00.000Z"),
+      () => {
+        if (Date.now() < at("2027-01-03T10:00:00.000Z"))
+          recordSourceSuccess(db, "sheet_scrape", "UA", Date.now());
+      }
+    );
+    expect(getListQuietSince(db, "UA")).toBe("2026-12-27");
+    expect(box.sent.map((m) => m.text.includes("since 2026-12-27, 8 days ago"))).toEqual([true]);
+    db.close();
+  });
+
+  test("a list nobody can read waits the same week: its source had a notice of its own", async () => {
+    const db = makeFreshDb();
+    joins(db);
+    setMeta(db, "lastUpdated", new Date(START).toISOString(), "UA");
+    recordSourceSuccess(db, "sheet_scrape", "UA", START);
+    const box = slack();
+    await run(() => db, box, at("2027-01-03T23:00:00.000Z"));
+    expect(getListQuietSince(db, "UA")).toBe("2026-12-27");
+    expect(box.sent).toEqual([]);
+    await run(() => db, box, at("2027-01-04T02:00:00.000Z"));
+    expect(box.sent.length).toBe(1);
+    expect(box.sent[0].text).toContain("since 2026-12-27, 8 days ago");
+    db.close();
   });
 
   test("a notice Slack did not take is sent again until it does", async () => {

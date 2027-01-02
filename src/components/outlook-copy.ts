@@ -98,13 +98,20 @@ export function countSentence(o: TypeOutlook, subject: string): string {
 
 /**
  * What the pace says about the next two months: the backtested range for a
- * running line, "too new" for one just opening, nothing otherwise.
+ * running line, "too new" for one just opening, nothing otherwise. No range
+ * either once the list has gone quiet: the pace counts the last weeks, so it
+ * would forecast a rollout slowing down by the day.
  */
-export function forecastSentence(o: TypeOutlook, now: number): string | null {
+export function forecastSentence(
+  o: TypeOutlook,
+  now: number,
+  quietSince?: string | null
+): string | null {
   if (o.status === "projected" && o.next60Days) {
     const { low, high } = o.next60Days;
     // A range reaching the last tail would be a finish date in disguise.
     if (high >= o.remaining) return `${fmt(o.remaining)} are left.`;
+    if (quietSince) return null;
     return low === high
       ? `About ${fmt(high)} more are likely in the next two months.`
       : `About ${fmt(low)} to ${fmt(high)} more are likely in the next two months.`;
@@ -150,8 +157,8 @@ export function targetSentence(o: TypeOutlook, airline: string): string | null {
 
 /** The second sentence beside a count: the forecast where there is one, else
  * the airline's own date. */
-export function followSentence(o: TypeOutlook, airline: string, now: number): string | null {
-  return forecastSentence(o, now) ?? targetSentence(o, airline);
+export function followSentence({ outlook, airline, now, quietSince }: TypeOutlookRef) {
+  return forecastSentence(outlook, now, quietSince) ?? targetSentence(outlook, airline);
 }
 
 /** The last 90 days as three 30-day blocks, oldest first, for the pace bars. */

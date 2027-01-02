@@ -5,12 +5,18 @@
  * Every read of a list can succeed while the list stands still, so no source
  * in database/source-health.ts goes quiet then. When it is too long is the
  * pages' own rule (getListQuietSince): the notice goes out on the day they
- * begin to date the count by its newest plane.
+ * begin to date the count by its newest plane. A list nobody could read has its
+ * own notice within hours (source-health.ts), so this one waits its week.
  */
 
 import type { Database } from "bun:sqlite";
 import { AIRLINES } from "../airlines/registry";
-import { GROWS_BY_THE_DAY, LIST_QUIET_DAYS, getListQuietSince } from "../database/count-date";
+import {
+  GROWS_BY_THE_DAY,
+  LIST_QUIET_DAYS,
+  getListQuietSince,
+  isLongQuiet,
+} from "../database/count-date";
 import { getMeta, setMeta } from "../database/database";
 import { type QuietEpisode, announceQuiet } from "../database/source-health";
 import { GAUGES, metrics, normalizeScopeTag } from "../observability/metrics";
@@ -40,7 +46,8 @@ export async function checkListGrowth(
     if (!AIRLINES[airline]?.enabled) continue;
     try {
       const { name } = AIRLINES[airline];
-      const since = getListQuietSince(db, airline);
+      const quiet = getListQuietSince(db, airline);
+      const since = quiet && isLongQuiet(quiet) ? quiet : null;
       metrics.gauge(GAUGES.SOURCE_QUIET, since ? 1 : 0, {
         source: TAG,
         airline: normalizeScopeTag(airline),

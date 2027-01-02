@@ -648,11 +648,13 @@ function oldestQuietSince(
 /** When a source that decides which of an airline's planes count last gave a
  * good read (ms); null where none has reported. */
 export function newestCountRead(db: Database, airline: string): number | null {
-  const keys = (Object.keys(SOURCES) as SourceId[])
-    .filter((id) => SOURCES[id].counts?.().includes(airline))
-    .map((id) => metaKey(id, airline));
-  const reads = storedStates(db, keys).flatMap((s) => s.lastSuccessAt ?? []);
-  return reads.length > 0 ? Math.max(...reads) : null;
+  return requestMemo(db, `newestCountRead:${airline}`, () => {
+    const keys = (Object.keys(SOURCES) as SourceId[])
+      .filter((id) => SOURCES[id].counts?.().includes(airline))
+      .map((id) => metaKey(id, airline));
+    const reads = storedStates(db, keys).flatMap((s) => s.lastSuccessAt ?? []);
+    return reads.length > 0 ? Math.max(...reads) : null;
+  });
 }
 
 function storedStates(db: Database, keys: readonly string[]): SourceState[] {
