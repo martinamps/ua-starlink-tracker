@@ -109,7 +109,7 @@ describe("a passed target leaves What's next", () => {
   test("met after its day: the row says when", () => {
     const text = plain(sections(drawn(CLOCKS.feb1, 5)).passed);
     expect(text).toContain(
-      "Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880, reached Jan 16, 2027."
+      "Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880; our count reached 880 on Jan 16, 2027."
     );
   });
 

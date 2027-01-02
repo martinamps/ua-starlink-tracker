@@ -39,7 +39,9 @@ describe("a sentence for each fleet-wide target whose day is over", () => {
   });
 
   test("met after its day: the day it was met", () => {
-    expect(notes(CLOCKS.feb1, 5)).toEqual([NOTE_2026.replace(/\.$/, ", reached Jan 16, 2027.")]);
+    expect(notes(CLOCKS.feb1, 5)).toEqual([
+      NOTE_2026.replace(/\.$/, "; our count reached 880 on Jan 16, 2027."),
+    ]);
   });
 
   test("once the whole-fleet date is over it has its own, said as our list's count", () => {

@@ -94,7 +94,7 @@ describe("the head's words, from the page's own reading", () => {
     if (!head) throw new Error("no head");
     expect(head.titles[0]).toContain(": 802 vs.");
     expect(head.description).toMatch(
-      /^Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880, reached (Jan \d{1,2}, 2027|since)\./
+      /^Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880; our count (reached 880 on Jan \d{1,2}, 2027|has reached 880 since)\./
     );
   });
 

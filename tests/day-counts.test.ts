@@ -647,7 +647,7 @@ describe("served at a set clock after 31 Dec: the pages read the stored rows", (
     setSystemTime(new Date("2027-01-06T12:00:00Z"));
     const res = await bodyOf(createApp(db), "/timeline/2026-12", UA);
     const text = plain(words(res.text));
-    expect(text).toContain("That is the count this site stored at the end of that day, UTC.");
+    expect(text).toContain("The 807 is the count this site stored at the end of December 31, UTC.");
     expect(text).toMatch(
       /The 809 counted and listed by December 31 is today's count by listing date: it holds planes listed by then and counted only later/
     );
@@ -1054,7 +1054,8 @@ describe("the day's log line", () => {
 describe("the month account's second sentence: only where two counts for one day differ", () => {
   afterEach(() => setSystemTime());
   const SECOND = "is today's count by listing date";
-  const STORED = "That is the count this site stored at the end of that day, UTC.";
+  const stored = (count: number, day: string) =>
+    `The ${count} is the count this site stored at the end of ${day}, UTC.`;
 
   test("served: where the stored count and the listed-by count agree, one figure and no second sentence", async () => {
     const db = builtCase();
@@ -1065,7 +1066,7 @@ describe("the month account's second sentence: only where two counts for one day
     expect(res.status).toBe(200);
     const text = plain(res.text.replace(/<!-- -->/g, ""));
     expect(text).toContain("stood at 807 on Dec 31, 2026");
-    expect(text).toContain(STORED);
+    expect(text).toContain(stored(807, "December 31"));
     expect(text).not.toContain(SECOND);
     db.close();
   });
@@ -1105,7 +1106,7 @@ describe("the month account's second sentence: only where two counts for one day
       )
     );
     expect(text).toContain("stood at 795 on Dec 15, 2026, 5 short of United's 800");
-    expect(text).toContain(STORED);
+    expect(text).toContain(stored(795, "December 15"));
     expect(text).not.toContain(SECOND);
     db.close();
   });

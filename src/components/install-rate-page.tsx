@@ -95,21 +95,10 @@ const VERDICT_TONE: Record<TargetVerdict, { label: string; tone: Tone }> = {
   too_close: { label: "Too close to call", tone: "warn" },
   behind: { label: "Behind pace", tone: "danger" },
   no_data: { label: "Too early to call", tone: "warn" },
-  // No verdict on the airline: the row says what our count was on the day.
+  // No verdict on the airline: the row says what our count was on the day, and
+  // when our count got there since, which is no word on when the airline did.
   date_passed: { label: "Date passed", tone: "neutral" },
 };
-
-/** The pill: a target our stored count shows short on its day and met since
- * says so, never a bare "Reached". A read-back shows neither, and keeps
- * "Date passed". */
-function verdictPill(p: TargetProjection): { label: string; tone: Tone } {
-  // Beside the airline's own figure, the day our count got there is no word on
-  // when the airline did.
-  if (p.over && p.target.ownResult) return VERDICT_TONE.date_passed;
-  return p.atDeadline?.basis === "stored" && reachedSince(p)
-    ? { label: "Reached after its date", tone: "neutral" }
-    : VERDICT_TONE[p.verdict];
-}
 
 /** Months of ours are never stated flat: they are the measured pace carried
  * forward, so the pace and the months it was measured over sit beside it.
@@ -139,13 +128,14 @@ export function targetStatus(
     // Met, and no count of ours for the day itself: not said as met by it.
     return over ? `${due} · reached (we hold no count for that day)` : `${due} · reached`;
   }
-  // Beside the airline's own figure, what is left is said as our count's.
-  const own = over && p.target.ownResult;
-  const togo = `${fmt(p.remaining)} to go${over ? " now" : ""}${own ? " by our count" : ""}`;
+  // Beside our count for the day, what is left is said as our count's too: by
+  // its own count the airline may be there already.
+  const ours = over && stood;
+  const togo = `${fmt(p.remaining)} to go${over ? " now" : ""}${ours ? " by our count" : ""}`;
   const parts = stood ? [due, stood, togo] : [due, togo];
   const condition = paceCondition(stats);
   if (p.projectedMonths && condition) {
-    const reached = own ? "our count reaches it" : "reached";
+    const reached = ours ? "our count reaches it" : "reached";
     parts.push(`${reached} ${projectedWords(p.projectedMonths)} ${condition}`);
   } else if (p.beyondHorizon && condition) {
     parts.push(`more than four years out at ${measuredPaceText(stats)}`);
@@ -165,7 +155,7 @@ function TargetRow({
   /** Which types a whole-fleet target's count leaves out, where any are. */
   exclusionNote: string | null;
 }) {
-  const verdict = verdictPill(p);
+  const verdict = VERDICT_TONE[p.verdict];
   const own = p.over ? p.target.ownResult : undefined;
   return (
     <li className="border-b border-subtle py-3 last:border-0">
@@ -475,8 +465,8 @@ export function whenAnswer(
       <>
         {a.shortName} {p.over ? "said its whole fleet would" : "says its whole fleet will"} have
         Starlink Wi-Fi
-        {programme ? `, free for ${programme} members,` : ""} by {deadlineWords(p.target.deadline)}{" "}
-        (stated {formatFactDate(p.target.statedOn)},{" "}
+        {programme ? `, free for ${programme} members,` : ""} by {deadlineWords(p.target)} (stated{" "}
+        {formatFactDate(p.target.statedOn)},{" "}
         <a
           href={p.target.source.url}
           target="_blank"

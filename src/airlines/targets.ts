@@ -38,6 +38,10 @@ export interface RolloutTargetDef {
   label: string;
   /** Deadline the statement names (YYYY-MM-DD, end of the stated period). */
   deadline: string;
+  /** The statement's own words for a deadline that is no year's end
+   * ("mid-2028"), to follow "by". `deadline` is then our reading of them, and
+   * the pages say so rather than name a day the airline never did. */
+  deadlineSaid?: string;
   /** Absolute aircraft count, when the statement gives one. Only ever the
    * airline's own figure — never arithmetic of ours. */
   count?: number;
