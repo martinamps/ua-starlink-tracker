@@ -435,7 +435,7 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
         date: "2026-12-18",
       });
       expect(odds.text).not.toContain("already assigned");
-      expect(odds.text).toMatch(/\*\*UA5005\*\*: ~?\d+% Starlink probability/);
+      expect(odds.text).toMatch(/\*\*UA5005\*\*: [~>]?\d+% Starlink probability/);
       expect(lookups).toBe(0);
     } finally {
       setAssignmentFetcher(async () => []);

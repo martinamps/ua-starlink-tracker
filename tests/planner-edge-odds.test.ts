@@ -7,7 +7,8 @@
  * check_flight and predict_flight_starlink embed did the same in its
  * Starlink % column. Every flight odds line already says ">99%" there
  * (probLabel); these figures now take the same edges, as the route planner
- * page does: "100%" only for a routing that is certain.
+ * page does. UA4204's every plane, and every plane of its type, has Starlink,
+ * and it still reads ">99%": no history makes the next plane certain.
  *
  * The fixture is four nonstops whose history lands each one's odds in a band
  * around the edge (a nonstop's coverage is its one leg's odds). The bands are
@@ -33,7 +34,7 @@ const NONSTOPS = [
   { fn: "UA4201", o: "DEN", d: "MCO", days: 30, no: 2, band: [0.985, 0.99], reads: "99%" },
   { fn: "UA4202", o: "IAD", d: "MCO", days: 45, no: 3, band: [0.995, 0.999], reads: ">99%" },
   { fn: "UA4203", o: "BOS", d: "MCO", days: 60, no: 3, band: [0.999, 1], reads: ">99%" },
-  { fn: "UA4204", o: "SFO", d: "MCO", days: 30, no: 0, band: [1, 1], reads: "100%" },
+  { fn: "UA4204", o: "SFO", d: "MCO", days: 30, no: 0, band: [0.999, 1], reads: ">99%" },
 ] as const;
 
 describe("planner figures at the edge of certain", () => {
@@ -115,7 +116,6 @@ describe("planner figures at the edge of certain", () => {
       const [lo, hi] = n.band;
       expect(ratio).toBeGreaterThanOrEqual(lo);
       if (hi < 1) expect(ratio).toBeLessThan(hi);
-      else if (lo === 1) expect(ratio).toBe(1);
       else expect(ratio).toBeLessThan(1);
 
       const plan = await text("plan_starlink_itinerary", { origin: n.o, destination: n.d });
@@ -126,10 +126,8 @@ describe("planner figures at the edge of certain", () => {
       // Joint odds keep one decimal below 99%, so ranking reads in order.
       if (ratio < 0.99) expect(direct).toMatch(/— \d{2}\.\d% Starlink/);
       else expect(direct).toContain(`— ${n.reads} Starlink`);
-      if (ratio < 1) {
-        expect(direct).not.toContain("100%");
-        expect(direct).not.toContain("100.0%");
-      }
+      expect(direct).not.toContain("100%");
+      expect(direct).not.toContain("100.0%");
     });
   }
 

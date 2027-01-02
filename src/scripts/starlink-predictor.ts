@@ -167,6 +167,7 @@ import { plainTypeName } from "../utils/outside-text";
 import { addDays } from "../utils/sheet-mod-note";
 import { memo, perOwner } from "../utils/ttl-cache";
 import {
+  HISTORY_CEILING,
   LEG_MIN_DRAWS,
   LEG_WEIGHTING,
   type LegDraw,
@@ -689,8 +690,10 @@ function buildTypeAwarePredict(
     raws.set(flightNumber, raw);
     const pred: Prediction = {
       flight_number: flightNumber,
-      probability:
-        poolOf && swapPooled(scope, flightNumber) ? withSwapPool(raw, f.mix, poolOf) : raw,
+      probability: Math.min(
+        HISTORY_CEILING,
+        poolOf && swapPooled(scope, flightNumber) ? withSwapPool(raw, f.mix, poolOf) : raw
+      ),
       confidence: decayedConfidence(f.n, draws, config.priorStrength),
       method: "flight_history_smoothed",
       n_observations: draws,
@@ -8849,7 +8852,10 @@ function pricedLeg(
   const recentSince = nowSec - RECENT_OBSERVATION_DAYS * 86400;
   const leg: LegPrediction = {
     flight_number: flightNumber,
-    probability: poolOf ? withSwapPool(est.probability, families, poolOf) : est.probability,
+    probability: Math.min(
+      HISTORY_CEILING,
+      poolOf ? withSwapPool(est.probability, families, poolOf) : est.probability
+    ),
     confidence: est.enough ? confidenceFor(est.effective) : "low",
     method: "flight_history_smoothed",
     n_observations: est.count,

@@ -10,6 +10,7 @@ import type { FleetRosterEntry, VerificationObservation } from "../src/database/
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import {
+  HISTORY_CEILING,
   SWAP_POOL_DAYS,
   SWAP_POOL_MIN_DEPARTURES,
   SWAP_POOL_WEIGHT,
@@ -170,7 +171,8 @@ describe("swap pool in the flight model", () => {
 
   test("Express, other airlines and a model without ADS-B are left alone", () => {
     const model = buildModel(log, CONFIG, r, pool);
-    expect(model.predict("UA4500").probability).toBe(model.raw("UA4500"));
+    expect(model.raw("UA4500")).toBe(1);
+    expect(model.predict("UA4500").probability).toBe(HISTORY_CEILING);
 
     const asLog = log.map((o) => ({ ...o, flight_number: o.flight_number.replace("UA", "AS") }));
     const asPool = pool.map((d) => ({ ...d, flight_number: d.flight_number.replace("UA", "AS") }));

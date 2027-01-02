@@ -10,6 +10,7 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
+import { probLabel } from "../src/components/ui/format";
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { departureLocalDate, pruneAssignmentLog } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
@@ -494,7 +495,7 @@ describe("a flight that left before the day of the move", () => {
     expect(own.prediction).not.toHaveProperty("new_route_since");
     const any = await jsonOf(app, `/api/check-any-flight?${ask}`, HUB);
     expect(any.probability).toBe(odds(OLD));
-    const said = `${Math.round(odds(OLD) * 100)}% Starlink probability`;
+    const said = `${probLabel(odds(OLD))} Starlink probability`;
     expect(await check(date(-1))).toContain(said);
     expect(await predict({ date: date(-1) })).toContain(said);
 

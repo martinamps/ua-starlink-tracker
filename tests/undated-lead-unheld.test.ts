@@ -119,7 +119,7 @@ function expectVerdictOpening(p: Awaited<ReturnType<typeof page>>, word: "Yes" |
   expect(p.html).not.toContain('id="check-unheld-date"');
 }
 
-const CHANCE = /^(About )?(&[lg]t;)?\d+% chance$/;
+const CHANCE = /^((About|Over) )?\d+% chance$/;
 
 /** The opening is a departure we hold nothing for, and no verdict word leads any line. */
 function expectUnheldOpening(

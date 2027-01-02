@@ -424,6 +424,62 @@ describe("answerFor", () => {
     expect(a.sentence).toContain("not yet verified on united.com");
   });
 
+  // A type is whole by our count while some of its planes are only listed:
+  // those are "Probably" on the same page, so nothing above them says "every
+  // one has", and the count called checked leaves them out.
+  describe("a whole type with planes only listed", () => {
+    const tails = (n: number) => Array.from({ length: n }, (_, i) => `N${i + 1}`);
+    const said = (starlink: number, listed: number, unchecked = 0) => {
+      const d = input({
+        total: starlink + listed + unchecked,
+        starlink,
+        equipped: starlink + listed,
+        unchecked,
+        listedAwaitingVerification: tails(listed),
+      });
+      const a = answerFor(d, UA_E175, null);
+      return { a, title: aircraftTypeTitle(d, UA_E175, a), summary: answerSummary(d, UA_E175, a) };
+    };
+
+    test("all verified: a plain yes", () => {
+      const { a, title, summary } = said(88, 0);
+      expect(a.kind).toBe("all");
+      expect(title).toBe("United E175 Starlink: Yes, All 88");
+      expect(summary).toBe(
+        "Yes, every one. All 88 United E175s have Starlink, verified against united.com."
+      );
+      expect(a.shareLine).toMatch(/^Every United E175 has Starlink, so/);
+    });
+
+    test.each([
+      [78, 10, "78 of 88 United E175s are verified against united.com. 10 are listed"],
+      [87, 1, "87 of 88 United E175s are verified against united.com. One is listed"],
+      [1, 1, "1 of 2 United E175s is verified against united.com. One is listed"],
+    ])("%i verified and %i listed: every one, or probably", (starlink, listed, sentence) => {
+      const { a, title, summary } = said(starlink, listed);
+      expect(a.kind).toBe("all");
+      expect(answerChipFigure(a).figure).toBe("100%");
+      expect(title).toBe(`United E175 Starlink: Yes or Probably, All ${starlink + listed}`);
+      expect(summary).toBe(
+        `Every one does, or probably does. ${sentence} by the fleet sheet, not yet verified on united.com.`
+      );
+      expect(a.shareLine).toContain("has Starlink or probably has it");
+      expect(`${summary} ${a.shareLine}`).not.toMatch(/every one\. All|near-certain/);
+    });
+
+    test("none verified: not verified yet, whatever the sheet lists", () => {
+      const { a, title } = said(0, 2);
+      expect(a.kind).toBe("verifying");
+      expect(title).not.toMatch(/Yes|All/);
+    });
+
+    test("a new plane unchecked beside them: the title counts only the checked", () => {
+      const { a, title } = said(78, 10, 1);
+      expect(a.kind).toBe("all_checked");
+      expect(title).toBe("United E175 Starlink: Every One Checked (78)");
+    });
+  });
+
   test("100% only when every tail has it; floors elsewhere", () => {
     expect(pct(10, 10)).toBe("100%");
     expect(pct(248, 249)).toBe(">99%");
@@ -1054,7 +1110,12 @@ describe("answerFor edge verdicts", () => {
           "One is listed, not yet verified.",
         ],
       ]);
-      expect(all).toEqual(everyOneChecked);
+      expect(all).toEqual([
+        [
+          "One is listed by the fleet sheet, not yet verified on united.com.",
+          "One more is listed, not yet verified.",
+        ],
+      ]);
       const one = answerFor(
         united("CRJ550", {
           total: 104,

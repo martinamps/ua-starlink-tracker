@@ -540,6 +540,8 @@ export interface AircraftAnswer {
   indexable: boolean;
   /** The count the verdict is built on: ours, or the airline's own when higher. */
   effective: number;
+  /** How many of `effective` are only listed, not yet verified: "Probably". */
+  listed: number;
   /** What `effective` is out of: the airline's own count of the type beside
    * the airline's figure, the aircraft we list beside ours. The two part when
    * a plane joins our list before the airline's next chart. */
@@ -730,6 +732,7 @@ export function answerFor(
     shareLine,
     indexable: INDEXABLE_KINDS.has(kind),
     effective: E,
+    listed: L,
     outOf,
     official: O,
     rosterShort,
@@ -768,7 +771,8 @@ export function answerFor(
     `${copy.airline} reports ${O?.count} of ${outOf} ${counted} connected (${oDate}), about ${share}. ${byTail} ${copy.swapNote}`;
 
   const everyTail = copy.checksEveryTail ? K === 0 && U === 0 : s === T || O?.all === true;
-  if (E > 0 && E === outOf && E >= T && everyTail) {
+  // With none of them verified, a listing alone is "not verified yet", below.
+  if (E > 0 && E === outOf && E >= T && everyTail && (s > 0 || L === 0 || O?.all)) {
     if (O?.all && attributed) {
       const ours = !copy.evidence
         ? `we list ${T} by tail`
@@ -781,6 +785,16 @@ export function answerFor(
         `${copy.airline} reports all ${O.count} of its ${shorts} connected, and ${ours}.${listedTail}`,
         `Every ${copy.airline} ${short} has Starlink per ${copy.possessive} own count, so it's near-certain unless the aircraft is swapped for another type.`,
         listedForms()
+      );
+    }
+    // Listed planes are only "Probably" everywhere else, so no "every one has".
+    if (L > 0 && !O?.all) {
+      return build(
+        "all",
+        "Every one does, or probably does.",
+        `${s} of ${T} ${copy.airline} ${shorts} ${plural(s, "is", "are")} ${copy.evidence}.${listedTail}`,
+        `Every ${copy.airline} ${short} has Starlink or probably has it. The aircraft can still be swapped before departure.`,
+        listedForms(" more")
       );
     }
     const officialNote = O?.all
@@ -1142,7 +1156,7 @@ export function aircraftTypeTitle(
   data: Pick<AircraftTypePageData, "airline" | "total" | "equipped">,
   def: AircraftPageDef,
   answer: Pick<AircraftAnswer, "kind" | "effective" | "outOf" | "official"> &
-    Partial<Pick<AircraftAnswer, "rosterShort">>
+    Partial<Pick<AircraftAnswer, "rosterShort" | "listed">>
 ): string {
   const { airline, possessive } = tenantCopy(data.airline);
   const s = def.short;
@@ -1150,16 +1164,17 @@ export function aircraftTypeTitle(
   const { effective: E, outOf } = answer;
   const O = answer.official;
   const perAirline = O !== null && (O.count > data.equipped || outOf !== T);
+  const listed = answer.listed ?? 0;
   const ladder: string[] = [];
   switch (answer.kind) {
     case "all":
       // Alaska's "all 93" over our roster's 92 would read as a mismatch.
       ladder.push(
-        `${airline} ${s} Starlink: Yes, ${!O || O.count === T ? `All ${T}` : "Every One"}`
+        `${airline} ${s} Starlink: Yes${listed > 0 && !O?.all ? " or Probably" : ""}, ${!O || O.count === T ? `All ${T}` : "Every One"}`
       );
       break;
     case "all_checked":
-      ladder.push(`${airline} ${s} Starlink: Every One Checked (${E})`);
+      ladder.push(`${airline} ${s} Starlink: Every One Checked (${E - listed})`);
       break;
     case "most":
     case "some":
