@@ -38,6 +38,9 @@ export const HUB_COMPARE_ANCHOR = "hub-compare-route";
 /** The home page's list of aircraft, which ?filter= and ?q= narrow. */
 export const AIRCRAFT_LIST_ANCHOR = "aircraft-list";
 
+/** The public repository: the site's source and its only contact. */
+export const REPO_URL = "https://github.com/martinamps/ua-starlink-tracker";
+
 /** Inline prose link. */
 export const LINK = "text-accent hover:underline";
 
@@ -804,13 +807,14 @@ function SiteFooter({ site, pageLinks }: { site: SiteConfig; pageLinks?: Link[] 
         <span className="text-subtle" aria-hidden="true">
           ·
         </span>
-        <a
-          href="https://github.com/martinamps/ua-starlink-tracker"
-          target="_blank"
-          rel="noopener noreferrer"
-          className={FOOTER_LINK}
-        >
+        <a href={REPO_URL} target="_blank" rel="noopener noreferrer" className={FOOTER_LINK}>
           GitHub
+        </a>
+        <span className="text-subtle" aria-hidden="true">
+          ·
+        </span>
+        <a href="/privacy" className={FOOTER_LINK}>
+          Privacy
         </a>
         <span className="text-subtle" aria-hidden="true">
           ·

@@ -148,6 +148,7 @@ const ENDPOINTS = [
   "/install-rate",
   "/live-tv",
   "/chrome",
+  "/privacy",
   "/extension",
   "/data/starlink-tails.csv",
 ];

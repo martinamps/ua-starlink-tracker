@@ -137,6 +137,7 @@ import {
   normalizeMcpAnswer,
   normalizeMcpCalledAs,
   normalizeMcpProbe,
+  normalizeMcpTool,
 } from "../observability/metrics";
 import { daysToProject } from "../outlook/odds-ahead";
 import { type Unassigned, unassignedNote } from "../outlook/unassigned-odds";
@@ -4627,9 +4628,8 @@ function recordMcpToolCall(
   reason?: ToolErrorReason | "exception",
   more: { answer?: string; calledAs?: "listed" | "alias" | "unknown" } = {}
 ): void {
-  // Bound the `tool` tag — /mcp is public and `params.name` is caller-controlled.
   const tags = {
-    tool: TOOL_NAMES.includes(tool) ? tool : "unknown",
+    tool: normalizeMcpTool(tool, TOOL_NAMES),
     airline: normalizeScopeTag(scope),
     outcome,
     reason: normalizeMcpErrorReason(reason),
@@ -5046,8 +5046,11 @@ export async function handleMcpRequest(
   // Only tool calls are real use: hosted connectors re-run the handshake
   // every few minutes without ever calling a tool, which swamped the goal.
   if (msg.method === "tools/call") {
-    const toolName = typeof msg.params?.name === "string" ? msg.params.name : "unknown";
-    trackMcpEvent(req, analytics, { method: "tools/call", tool: toolName }, callerIp);
+    // The tool that answered, as the metric counts it, and never the text sent.
+    const sent = msg.params?.name;
+    const answered = typeof sent === "string" ? aliasedToolName(sent, TOOL_NAMES) : null;
+    const tool = normalizeMcpTool(answered, TOOL_NAMES);
+    trackMcpEvent(req, analytics, { method: "tools/call", tool }, callerIp);
   }
 
   return response === null ? jsonRpc(null, 202) : jsonRpc(response);

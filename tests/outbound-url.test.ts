@@ -20,6 +20,18 @@ describe("redactOutboundUrl", () => {
     expect(redactOutboundUrl("https://HOOKS.SLACK.COM/services/a/b/c")).not.toContain("/services");
   });
 
+  test("a browser's push address keeps its host and loses its path", () => {
+    for (const host of [
+      "fcm.googleapis.com",
+      "web.push.apple.com",
+      "wns2-by3p.notify.windows.com",
+    ]) {
+      expect(redactOutboundUrl(`https://${host}/send/made-up-browser`)).toBe(
+        `https://${host}${REDACTED_PATH}`
+      );
+    }
+  });
+
   test("query, fragment and userinfo never survive; ordinary paths do", () => {
     const out = redactOutboundUrl(
       `https://user:pw@sheets.googleapis.com/v4/spreadsheets/doc?key=${FAKE_SHEETS_KEY}#x`

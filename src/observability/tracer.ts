@@ -5,6 +5,7 @@
  * profiling and runtimeMetrics must stay disabled under Bun.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { redactOutboundSpan } from "./outbound-url";
 
 export type Span = import("dd-trace").Span;
@@ -124,7 +125,17 @@ export function getActiveSpan(): Span | null {
   return tracer.scope().active();
 }
 
+const unlinkedLogs = new AsyncLocalStorage<true>();
+
+/** Runs `fn` so that no log line written in it, or in what it starts, carries
+ * a trace id: for a request whose span says something of its visitor that must
+ * not be joined to what a log line names. */
+export function withUnlinkedLogs<T>(fn: () => T): T {
+  return unlinkedLogs.run(true, fn);
+}
+
 export function injectTraceContext(record: TraceContextCarrier): void {
+  if (unlinkedLogs.getStore()) return;
   const span = tracer.scope().active();
   if (span && logFormat) {
     tracer.inject(span.context(), logFormat, record);

@@ -434,7 +434,7 @@ A request is counted when all of these hold on its `http.request` tags:
 
 | Tag | Values |
 |---|---|
-| `family` | The route of a page: `/`, `/check-flight`, `/route-planner`, `/fleet`, `/routes`, `/methodology`, `/timeline`, `/how-to-check`, `/check-trip`, `/is-starlink-free`, `/live-tv`, `/chrome`, `/airlines`, `/compare`, `/newly-equipped`, `/embed`, `/install-rate`, `/mcp` (its GET is the setup page). Never the API, `/static`, `/cal`, feeds, the badge, the CSV, robots, `llms.txt`, sitemaps or `unmatched` |
+| `family` | The route of a page: `/`, `/check-flight`, `/route-planner`, `/fleet`, `/routes`, `/methodology`, `/timeline`, `/how-to-check`, `/check-trip`, `/is-starlink-free`, `/live-tv`, `/chrome`, `/privacy`, `/airlines`, `/compare`, `/newly-equipped`, `/embed`, `/install-rate`, `/mcp` (its GET is the setup page). Never the API, `/static`, `/cal`, feeds, the badge, the CSV, robots, `llms.txt`, sitemaps or `unmatched` |
 | `page` | `/airlines`: `index`, or the airline's slug when the airline facts list (`AIRLINE_FACTS` in `src/airlines/rollout-facts.ts`) holds it, else `unknown`. `/check-flight`: `index`, `undated`, `dated`, or `flown` when the address's date is before the UTC day it was asked on. `/fleet`: `index`, `type` (a lowercase type slug) or `tail`. `/routes`: `index`, `airport` or `pair`. `/timeline`: `index`, `month` or `year`. `/route-planner`: `index` or `pair`. Everything else, the home page included: `page` |
 | `source` | `search`, `assistant`, `social` (every `social-<network>` and `social`), `link` (`mcp-link`, our MCP answer's link), `extension` (`extension-link`, a click on the Chrome extension's badge, landed on the flight's page), `opensearch` (an address-bar search on this site, landed on the page it was sent to), `other` (another site, or a cross-site click with nothing named). `other` is kept apart so it can be left out: the team's clicked arrivals are the other six. `extension` is new with extension 2.5.0's badge link: before that version reaches people it reads nothing, and a series that filters `NOT source:other` gains it from then on. `opensearch` stands in for the search visit the same traveller used to make, so it is one of them |
 | `engine` | On `source:search` only, never on another source: which engine's results page sent the click, from the Referer, else the Origin (`classifySearchEngine`, `src/observability/metrics.ts`). `google` (google.com and its country hosts, and the Google app on Android), `bing`, `duckduckgo`, `yahoo` (search.yahoo.com and its country hosts), `other` (every other host the search list names: Yandex, Baidu, Ecosia, Brave, Kagi, Startpage, Qwant, Naver, AOL, and Yahoo Japan, which is another company showing Google's results). DuckDuckGo and Yahoo show Bing's results: all three falling together points at Bing's index, one alone at that engine |
@@ -723,10 +723,10 @@ the route table is the thing to watch:
 
 | Source | Count |
 |---|---|
-| Exact entries in `routes` | 38 |
+| Exact entries in `routes` | 39 |
 | Prefix families in `prefixRoutes` | 7 (5 of which reuse an exact entry's tag) |
 | `unmatched` | 1 |
-| **Distinct `route` tag values** | **41** |
+| **Distinct `route` tag values** | **42** |
 
 **Budget: keep it under 45.** The old "max 25" predates the distribution
 surfaces (`/newly-equipped`, `/feed.xml`, `/badge.svg`, `/embed`,
@@ -1180,9 +1180,11 @@ outside read: the leg in the air at that minute by the banner's rule, once it
 has landed, its plane last seen on it close to departure and no other plane
 so. It fills the row's plane, type and our answer as a send-time match would,
 stamps `settled_at` (the hour) and `settled_from` (`flight_log`), and drops
-the held flight. The pass looks for 40 hours; a hold past that is erased at
+the held flight. The pass looks for 34 hours; a hold past that is erased at
 the top of the next sweep (and at boot), before any read that could fail, so
-it is gone within the promised two days, and the row stays without a plane.
+it is gone within the promised two days even if one sweep fails, and the row
+stays without a plane. What goes is overwritten in the database file
+(`src/database/erased-bytes.ts`).
 It feeds `speed.settle` (tags: `airline`, `outcome`
 placed|placed_counts|full|lapsed|failed; failed: a read for one hold threw,
 and the pass went on to the next). No page, feed or answer shows a figure from
@@ -1449,6 +1451,26 @@ HTTP spans:
     `resource.name` and the metrics go by the route, not by this path
 
 ### No visitor addresses
+
+`web.request` carries the requested path as `http.url`, without its query. Under
+`/check-flight/` a text that is no flight number is kept as `/check-flight/(not a
+flight number)`: it can be anything a visitor typed, an email address included.
+On any path, a part with an `@`, a space or a broken escape is kept as `(text)`,
+and so is what follows a flight number and is no date.
+A page that answers such a text puts its plain address in the address bar before
+the analytics script reads it (`plainAddress`, `src/server/app.ts`;
+`tests/typed-text-stays-out.test.ts`), and so does every page asked for with
+such a part, an email address in its query, or an airport or flight number there
+that nothing reads as one (`textFreeAddress`).
+
+A visitor on a Starlink address (`starlink_ip`) leaves less: every part of the
+path with a digit in it is kept as `(number)`, dates aside, so the span can't say
+which flight or plane somebody on board looked up. `/check-flight/(number)/2026-12-24`
+is a dated flight page, `/fleet/(number)` a plane's or a type's page. The route, the
+status, the class and the counts are as for anyone (`keptPathOnStarlink`,
+`src/server/app.ts`; `tests/starlink-paths.test.ts`). Log lines written while such a
+request is answered carry no `dd.trace_id`, since a line can name the flight
+(`withUnlinkedLogs`, `src/observability/tracer.ts`).
 
 No span, log line or metric carries a visitor's IP address or raw user agent.
 `web.request` spans carry `client_class` (plus `ext_version` for the extension

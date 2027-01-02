@@ -142,6 +142,7 @@ import {
   solveRecheckDays,
   sweepsCoverGap,
 } from "./discovery-cadence";
+import { withSecureDelete } from "./erased-bytes";
 import { type FirstReadRule, type FirstReadTakeBackReason, firstReadDecision } from "./first-read";
 import { reconcileFitLineListings } from "./fit-line-listing";
 import { fleetRejectReason, recordFleetRejection } from "./fleet-admission";
@@ -160,6 +161,7 @@ import {
   noteListingsCountedAtStart,
   settleListings,
 } from "./listing-rule";
+import { BLANK_OLD_REPORTS_STEP, blankOldReportFields } from "./old-reports";
 import {
   type OperatorOverride,
   alaskaOperatorFromRegistrant,
@@ -1035,7 +1037,7 @@ export function setupTables(db: Database) {
 
   // Passenger-verify dark-launch probe results. Everything except in_geofeed is
   // client-asserted; trust filtering happens at read time. ip, router_id and
-  // ua_hash are no longer written (rows before that change still carry them),
+  // ua_hash are no longer written (old-reports.ts blanks what older rows held),
   // and ip_prefix now holds a keyed hash that is blanked after the dedupe
   // window: src/server/passenger-report-fields.ts says what each column holds.
   if (!tableExists(db, "passenger_reports")) {
@@ -1173,6 +1175,20 @@ export function setupTables(db: Database) {
     const n = dropLaunchTestReports(db);
     if (n > 0) info(`Database migration: ${n} flown-report test rows dropped`);
   });
+  // Nothing the site serves waits on this one, so a failure is logged, not
+  // thrown: the rows stay as they were and the next start tries again.
+  try {
+    let blanked = 0;
+    runOnce(db, BLANK_OLD_REPORTS_STEP, () => {
+      blanked = blankOldReportFields(db);
+    });
+    if (blanked > 0) {
+      info(`Database migration: private fields blanked on ${blanked} old passenger reports`);
+    }
+  } catch (err) {
+    const { code, message } = err as Error & { code?: string };
+    logError(`Old passenger reports not blanked: ${code ?? message}`);
+  }
   db.exec(ASSIGNMENT_LOG_DDL);
   db.exec(CANCELLED_DEPARTURES_DDL);
   db.exec(FLIGHT_ANSWERS_DDL);
@@ -10394,20 +10410,26 @@ export function recordPassengerReport(db: Database, r: PassengerReportInsert): v
 
 /**
  * Blanks dedupe keys that have outlived the window they exist for. The range
- * matches only the keyed hashes ("h:…"), so rows written before hashing, whose
- * ip_prefix is a readable "v4:…"/"v6:…" prefix, are left exactly as they are.
+ * matches only the keyed hashes ("h:…"). The readable "v4:…"/"v6:…" prefixes
+ * from before hashing are blanked once, by blankOldReportFields.
  */
 export function expirePassengerDedupeKeys(
   db: Database,
   windowSec: number,
   nowSec = unixNow()
 ): number {
-  return db
-    .query(
-      `UPDATE passenger_reports SET ip_prefix = ''
-       WHERE ip_prefix >= 'h:' AND ip_prefix < 'h;' AND reported_at <= ?`
-    )
-    .run(nowSec - windowSec).changes;
+  // These rows still hold their flight, and rewriting one can leave a copy of
+  // it in the file (report-flights.ts).
+  return withSecureDelete(
+    db,
+    () =>
+      db
+        .query(
+          `UPDATE passenger_reports SET ip_prefix = ''
+           WHERE ip_prefix >= 'h:' AND ip_prefix < 'h;' AND reported_at <= ?`
+        )
+        .run(nowSec - windowSec).changes
+  );
 }
 
 export function isFlightAirborne(

@@ -174,10 +174,10 @@ const SPEED_HOLD_DAYS_WORD = "two";
  * stored with none: a leg flown at the check's time is in our flight log once
  * its plane's next schedule read or a lookup of the flight has run. A hold
  * past it is erased by the next sweep, which runs every
- * DEDUPE_KEY_SWEEP_INTERVAL_SEC and once at boot, so this window plus that
- * interval must fit inside SPEED_HOLD_MAX_LIFE_SEC; a test holds it there,
- * with two hours to spare for a late or slow sweep. */
-export const SPEED_SETTLE_WINDOW_SEC = 40 * 3600;
+ * DEDUPE_KEY_SWEEP_INTERVAL_SEC and once at boot. One sweep may fail, so this
+ * window plus two of that interval must fit inside SPEED_HOLD_MAX_LIFE_SEC; a
+ * test holds it there, with two hours to spare for a late or slow sweep. */
+export const SPEED_SETTLE_WINDOW_SEC = 34 * 3600;
 
 /** Every column the banner's sentence names, in the words it names it. */
 const DISCLOSED: Record<string, string> = {

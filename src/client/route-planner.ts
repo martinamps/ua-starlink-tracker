@@ -769,7 +769,10 @@ export function wireRoutePlanner(): void {
   // The server drew this address's search: the page already holds its answer.
   const drawn = form.dataset.drawn !== undefined;
   const codeOf = wireAirportNames(form, [originInput, destInput], drawn);
-  const params = new URLSearchParams(window.location.search);
+  // As asked: a name nobody could read is out of the address by now
+  // (plainAddress, app.ts), and its box still has to hold it and say so.
+  const asked = (window as unknown as { askedSearch?: string }).askedSearch;
+  const params = new URLSearchParams(asked ?? window.location.search);
   const named = (params.get("origin") ?? "").toUpperCase().slice(0, NAME_MAX);
   if (drawn) {
     // A reload can restore text typed after the search; the boxes say what

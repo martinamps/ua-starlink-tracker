@@ -31,7 +31,8 @@ export const PASSENGER_REPORT_COLUMNS: Record<string, ColumnUse> = {
   ip_prefix: { kind: "disclosed", says: DEDUPE_KEY },
   airborne_match: { kind: "derived", from: ["claimed_flight", "reported_at"] },
   // The banner sends neither; the endpoint still accepts them as claims about
-  // the aircraft, so they are blank for a banner report rather than removed.
+  // the aircraft, so they are blank for a banner report rather than removed,
+  // and are erased with the flight number where a caller did send them.
   claimed_tail: { kind: "blank" },
   claimed_date: { kind: "blank" },
   ip: { kind: "blank" },
@@ -46,6 +47,18 @@ export const DEDUPE_KEY_SWEEP_INTERVAL_SEC = 6 * 3600;
 /** The promise in the sentence below; the test checks window + sweep fits inside it. */
 export const DEDUPE_KEY_MAX_LIFE_SEC = 24 * 3600;
 
+/** The promise in the sentence below for what names a flight in a report. */
+export const REPORT_FLIGHT_MAX_LIFE_SEC = 2 * 24 * 3600;
+const REPORT_FLIGHT_DAYS_WORD = "two";
+/**
+ * When a report's flight is due to go. Nothing reads it back. The sweep erases
+ * it at its next run and at boot (eraseReportFlights in server.ts), so this
+ * window plus two DEDUPE_KEY_SWEEP_INTERVAL_SEC must fit inside the promise:
+ * one sweep may fail. A test holds it there, with two hours to spare for a
+ * late one.
+ */
+export const REPORT_FLIGHT_WINDOW_SEC = 34 * 3600;
+
 /**
  * Reports the table takes in a day, from every network together: several
  * times the busiest day of the month to 5 Dec 2026.
@@ -55,7 +68,7 @@ export const MAX_REPORTS_PER_DAY = 1000;
  * days of reports, and nothing reads a row once it is a day old. */
 export const MAX_REPORT_ROWS = 250_000;
 
-export const PASSENGER_REPORT_PRIVACY_NOTE = `Your report stores only ${FLIGHT}, ${TIME}, and ${IN_RANGE}. To block repeat reports we also keep ${DEDUPE_KEY}, and erase it within a day.`;
+export const PASSENGER_REPORT_PRIVACY_NOTE = `Your report stores only ${FLIGHT}, ${TIME}, and ${IN_RANGE}. We erase ${FLIGHT} within ${REPORT_FLIGHT_DAYS_WORD} days. To block repeat reports we also keep ${DEDUPE_KEY}, and erase it within a day.`;
 
 /** The portal the automatic check tries, as a visitor would recognise it. */
 export const ONBOARD_PORTAL_HOST = "onboard.united.com";

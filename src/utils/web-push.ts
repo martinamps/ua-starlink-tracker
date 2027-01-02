@@ -160,7 +160,11 @@ export function isPushEndpoint(raw: unknown): raw is string {
   if (typeof raw !== "string" || raw.length > 1024 || !URL.canParse(raw)) return false;
   const url = new URL(raw);
   if (url.protocol !== "https:" || url.port || url.username || url.password) return false;
-  const host = url.hostname.toLowerCase();
+  return isPushHost(url.hostname);
+}
+
+export function isPushHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
   return PUSH_HOSTS.some((h) => (h.startsWith(".") ? host.endsWith(h) : host === h));
 }
 

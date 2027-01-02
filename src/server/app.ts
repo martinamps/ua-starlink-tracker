@@ -466,6 +466,10 @@ import {
 import Page, { buildContentStats, widebodyCount } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
 import { PassengerBanner } from "../components/passenger-banner";
+import PrivacyPage, {
+  PRIVACY_PAGE_UPDATED,
+  privacyMetaDescription,
+} from "../components/privacy-page";
 import { kindShares } from "../components/route-compare-copy";
 import { bestOddsRow, stillFlying, upcomingStarlink } from "../components/route-flights-copy";
 import RoutePage, { type RouteTypeCount, noLikelyNonstop } from "../components/route-page";
@@ -537,6 +541,7 @@ import {
   normalizeScopeTag,
   requestClientTags,
   withSpan,
+  withUnlinkedLogs,
 } from "../observability";
 import { askedByRequest } from "../observability/asked-airline";
 import { newRouteNote, renumberedNote } from "../outlook/renumbering";
@@ -862,6 +867,9 @@ interface PageMeta {
    * visit (a not-found page served in the site's own shell, as notFound's
    * bare page loads none). */
   analytics?: false;
+  /** The path the address bar shows instead of the one asked for, on a page
+   * answering text it could not read (plainAddress). */
+  shownAddress?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1138,6 +1146,59 @@ function analyticsSnippet(site: SiteConfig): string {
   const analytics = site.analytics;
   if (!analytics) return "";
   return `<script async data-domain="${analytics.dataDomain}" src="${analytics.scriptSrc}"></script>`;
+}
+
+/**
+ * Puts `path` in the address bar before the analytics script reads it (that
+ * script comes after this one in the page, so it can't run first): a page
+ * answering text that is no flight, plane or airport (an email address, a
+ * name) then counts as a visit to the plain page, and that text is in no
+ * address to reload, share or go back to. Inline, since a script that failed
+ * to load would leave the text to be sent. The page's own script finds the
+ * query as it came in window.askedSearch.
+ */
+function plainAddress(path: string): string {
+  const js = JSON.stringify(path).replace(/</g, "\\u003c");
+  return `<script>window.askedSearch=location.search;history.replaceState(null,"",${js}+location.hash)</script>`;
+}
+
+const analyticsWithPlainAddress = (site: SiteConfig, path: string | null): string =>
+  (path === null ? "" : plainAddress(path)) + analyticsSnippet(site);
+
+const NAMES_A_PLACE = new Set(["origin", "destination", "from", "to"]);
+
+/** Whether a page's own reader could make something of a query value. Every
+ * other name is ours or a link maker's, and only an email address is told
+ * from those. */
+function readableParam(name: string, value: string): boolean {
+  const typed = value.trim();
+  if (!typed) return true;
+  if (typed.includes("@")) return false;
+  if (NAMES_A_PLACE.has(name)) return resolveAirport(typed).kind !== "none";
+  if (name === "flight_number") {
+    return /^\d{1,4}$/.test(typed) || CANONICAL_FLIGHT_PERMALINK.test(hubFlightSpelling(typed));
+  }
+  return true;
+}
+
+/**
+ * The address of a page without what somebody typed that nothing here reads,
+ * or null when it holds none. A box sends such text along when Enter comes
+ * before the page's script, and a link can bring it to any page; a page that
+ * answers the text itself says its own plain address (shownAddress).
+ */
+export function textFreeAddress(url: URL): string | null {
+  const plain = new URL(url);
+  for (const name of new Set(url.searchParams.keys())) {
+    if (!url.searchParams.getAll(name).every((v) => readableParam(name, v))) {
+      plain.searchParams.delete(name);
+    }
+  }
+  const parts = url.pathname.split("/");
+  const text = parts.findIndex((_, i) => isTextPart(parts, i));
+  if (text > 0) plain.pathname = parts.slice(0, text).join("/") || "/";
+  const path = plain.pathname + plain.search;
+  return path === url.pathname + url.search ? null : path;
 }
 
 // llms.txt's brand-description resolver. Its vocabulary is deliberately just
@@ -3404,6 +3465,15 @@ const SITE_PAGES: SitePage[] = [
     lastmod: CHROME_PAGE_UPDATED,
   },
   {
+    path: "/privacy",
+    feature: null,
+    changefreq: "yearly",
+    priority: "0.2",
+    lastmod: PRIVACY_PAGE_UPDATED,
+    llmsLine: (h) =>
+      `- [Privacy](https://${h}/privacy) — what the site collects, who gets it and how long it is kept`,
+  },
+  {
     path: "/live-tv",
     feature: "liveTvPage",
     changefreq: "daily",
@@ -5137,7 +5207,7 @@ function buildBaseTemplateVars(
     robotsMeta: "index, follow",
     ogType: "website",
     openSearchName: openSearchName(site),
-    analyticsSnippet: analyticsSnippet(site),
+    analyticsSnippet: analyticsWithPlainAddress(site, textFreeAddress(ctx.url)),
     // Feed autodiscovery rides the headSnippet var so index.html stays
     // placeholder-stable; only advertised where the feed actually serves —
     // same flag AND same data test the /feed.xml handler applies.
@@ -5218,13 +5288,16 @@ async function renderSubPage<P extends { site: SiteConfig }>(
       status
     )
   );
-  const { keywords, analytics, ...pageMeta } = meta;
+  const { keywords, analytics, shownAddress, ...pageMeta } = meta;
   const htmlVariables: Record<string, string> = {
     ...buildBaseTemplateVars(ctx, reactHtml, canonicalPath),
     ...pageMeta,
     ...(keywords === null ? {} : { keywords }),
   };
   if (analytics === false) htmlVariables.analyticsSnippet = "";
+  if (shownAddress) {
+    htmlVariables.analyticsSnippet = analyticsWithPlainAddress(ctx.site, shownAddress);
+  }
   // 404s go to shared caches (see notFoundHtml), so nothing that varies by
   // client IP may ride along. The onboard probe is a live-visitor affordance
   // and has no business on a dead URL anyway.
@@ -7382,6 +7455,12 @@ function siteWideSearch(ctx: RequestContext, typed: string): Response {
   return to(home.href);
 }
 
+/** /check-flight as the address bar shows it, whatever text the page answers. */
+function plainCheckAddress(ctx: RequestContext): string {
+  const { pathname, search } = new URL(withAddressBarMark(ctx, "/check-flight"));
+  return pathname + search;
+}
+
 /**
  * GET /check-flight?q=…: what a browser sends when a traveller searches this
  * site from the address bar (the template in /opensearch.xml). A flight of
@@ -7414,7 +7493,7 @@ function addressBarSearch(ctx: RequestContext): Response | Promise<Response> {
     ctx,
     CheckFlightPage,
     `/check-flight?${new URLSearchParams({ q: typed })}`,
-    invalidFlightMeta(ctx, invalid),
+    { ...invalidFlightMeta(ctx, invalid), shownAddress: plainCheckAddress(ctx) },
     { invalid, typed, noindex: true }
   );
 }
@@ -7609,7 +7688,7 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
   const question = hubAnswerQuestion(fn, date ?? undefined);
   // A 404 here is a refusal that names no airline: a mistyped address, which
   // counts no visit, as notFound's bare page counts none.
-  const meta = (description: string, status: number): PageMeta => ({
+  const meta = (description: string, status: number, shownAddress?: string): PageMeta => ({
     siteTitle: question,
     siteDescription: description,
     keywords: null,
@@ -7617,18 +7696,20 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
     ogDescription: description,
     robotsMeta: "noindex, follow",
     ...(status === 404 ? { analytics: false as const } : {}),
+    ...(shownAddress ? { shownAddress } : {}),
   });
   const render = (
     answerHtml: string | undefined,
     description: string,
     status = 200,
-    askFor?: HubAnswerAsk
+    askFor?: HubAnswerAsk,
+    shownAddress?: string
   ) =>
     renderSubPage(
       ctx,
       HubFlightAnswerPage,
       canonicalPath,
-      meta(description, status),
+      meta(description, status, shownAddress),
       { flightNumber: fn, ...(date ? { date } : {}), answerHtml, askFor },
       status
     );
@@ -7665,7 +7746,7 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
     return render(html, answerText(html), 503);
   }
   const { status, body } = answer;
-  const ownAddress = hubAnswerPath(fn, new URLSearchParams([...asked, ["date", date]]));
+  const ownAddress = hubAnswerPath(fn, new URLSearchParams([...asked, ["date", date]]), {}, body);
   const answerHtml = checkAnyAnswerHtml(
     body,
     print,
@@ -7684,7 +7765,8 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
     answerHtml,
     said,
     found ? 200 : 404,
-    found ? hubAskFor(asked, body, fn) : undefined
+    found ? hubAskFor(asked, body, fn) : undefined,
+    typeAsked && ownAddress && !ownAddress.includes("aircraft_type=") ? ownAddress : undefined
   );
 }
 
@@ -7722,14 +7804,19 @@ const checkFlightPage: Handler = async (ctx) => {
   // noindex response that canonicalizes to /check-flight aims the noindex at
   // the conversion page. The numeric 404 is what gives it notFoundHtml's edge
   // caching.
+  const unread = parsed.kind === "invalid" ? echoQuery(parsed.raw) : null;
   const invalidPage = (invalid: InvalidFlightQuery) =>
     renderSubPage(
       ctx,
       CheckFlightPage,
       ctx.url.pathname,
-      invalidFlightMeta(ctx, invalid),
+      {
+        ...invalidFlightMeta(ctx, invalid),
+        ...(unread ? { shownAddress: plainCheckAddress(ctx) } : {}),
+      },
       {
         invalid,
+        ...(unread ? { typed: unread } : {}),
         askedDate: parsed.kind === "bare" ? undefined : (parsed.date ?? undefined),
         noindex: true,
       },
@@ -9232,6 +9319,7 @@ function renderFleet(
           pageJsonLd: fleetItemListJsonLd(ctx, data, ldLinks, airlineCounts),
           // A search answer is the fleet page under a query: one indexed /fleet.
           ...(search ? { robotsMeta: "noindex, follow" } : {}),
+          ...(search?.kind === "none" ? { shownAddress: "/fleet" } : {}),
         },
     {
       data,
@@ -10363,7 +10451,9 @@ function hubRouteSearch(ctx: RequestContext): Response | Promise<Response> {
             }))
           : [],
     }));
-  return renderSubPage(ctx, HubRouteBoardPage, "/routes/", hubRouteSearchMeta, {
+  const unread = sides.some((s) => s.found.kind === "none");
+  const meta = unread ? { ...hubRouteSearchMeta, shownAddress: "/routes/" } : hubRouteSearchMeta;
+  return renderSubPage(ctx, HubRouteBoardPage, "/routes/", meta, {
     values,
     choices,
     sameAirport: from && from === to ? from : undefined,
@@ -10799,6 +10889,25 @@ const chromePage: Handler = (ctx) =>
     200,
     CHROME_PAGE_UPDATED
   );
+
+/** What the site collects, on every host: the page draws only what that host runs. */
+const privacyPage: Handler = (ctx) => {
+  const description = privacyMetaDescription();
+  return renderSubPage(
+    ctx,
+    PrivacyPage,
+    "/privacy",
+    {
+      siteTitle: `Privacy: What the ${ctx.site.scope === "ALL" ? "Airline" : siteAirline(ctx.site).shortName} Starlink Tracker Collects`,
+      siteDescription: description,
+      keywords: null,
+      ogTitle: "Privacy",
+      ogDescription: description,
+      ogType: "article",
+    },
+    { notices: ctx.site.features.checkFlightPage && Boolean(ctx.noticeKey?.()) }
+  );
+};
 
 /** The hub's page under the same address: every airline's stated terms, one
  * row each, in place of one airline's access story. */
@@ -12485,6 +12594,8 @@ export function createApp(
     "/live-tv": read(liveTvPage, "liveTvPage"),
     // Every host serves the extension page; it is multi-airline.
     "/chrome": read(chromePage),
+    // No feature gate: every host collects something, so every host says what.
+    "/privacy": read(privacyPage),
     "/data/starlink-tails.csv": read(starlinkTailsCsv),
     "/airlines": read(airlinesIndexPage, "airlinesPages"),
     "/compare": read(comparePage, "comparePages"),
@@ -12852,7 +12963,10 @@ export function createApp(
           const discovery = m || keyFile ? null : discoveryKind(url.pathname);
           const readOnly = req.method === "GET" || req.method === "HEAD";
           const handle = (entry: Route) => {
-            const run = () => serve(entry, ctx);
+            // A log line can name the flight asked about, and a trace id would
+            // join it to this span's Starlink mark.
+            const run = () =>
+              onStarlinkIp ? withUnlinkedLogs(() => serve(entry, ctx)) : serve(entry, ctx);
             const memoed = () => (readOnly ? withRequestMemo(run) : run());
             // Every method: MCP answers are POSTs and quote the same line.
             const scoped = () =>

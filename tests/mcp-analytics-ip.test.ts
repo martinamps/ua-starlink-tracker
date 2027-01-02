@@ -7,6 +7,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { aliasedToolName } from "../src/api/mcp-input";
 import { trackMcpEvent } from "../src/api/mcp-server";
 import { setupTables } from "../src/database/database";
 import { createApp } from "../src/server/app";
@@ -125,6 +126,39 @@ describe("MCP analytics event through the app", () => {
   test("with no proxy in front, the socket's own address", async () => {
     const headers = { "cf-connecting-ip": WRITTEN, "x-forwarded-for": WRITTEN };
     expect(await sentFor(headers, peer(CONNECTS_FROM))).toBe(CONNECTS_FROM);
+  });
+});
+
+describe("MCP analytics event's tool name", () => {
+  const site = SITES.united;
+  const eventApiUrl = site.analytics?.eventApiUrl ?? "";
+
+  /** The tool the event names after a call that sent `name`. */
+  async function toolSent(name: unknown): Promise<unknown> {
+    const db = new Database(":memory:");
+    setupTables(db);
+    const app = createApp(db);
+    const bodies: string[] = [];
+    globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+      if (String(url) === eventApiUrl) bodies.push(String(init?.body));
+      return new Response(null, { status: 202 });
+    }) as unknown as typeof fetch;
+    process.env.NODE_ENV = "production";
+    await app.dispatch(mcpReq(site.canonicalHost, "tools/call", { name, arguments: {} }));
+    expect(bodies.length).toBe(1);
+    return JSON.parse(bodies[0]).props.tool;
+  }
+
+  test("a listed tool is named, and so is one we took another spelling for", async () => {
+    expect(await toolSent("get_fleet_stats")).toBe("get_fleet_stats");
+    expect(aliasedToolName("get-fleet-stats", ["get_fleet_stats"])).toBe("get_fleet_stats");
+    expect(await toolSent("get-fleet-stats")).toBe("get_fleet_stats");
+  });
+
+  test("anything else a caller writes is one fixed value", async () => {
+    for (const name of ["my trip on 3 March", "<b>free text</b>", "constructor", "", 7, null]) {
+      expect(await toolSent(name), String(name)).toBe("unknown");
+    }
   });
 });
 
