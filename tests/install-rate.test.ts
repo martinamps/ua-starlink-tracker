@@ -519,6 +519,29 @@ describe("rollout chart math", () => {
     expect(series?.actual.length).toBe(2);
   });
 
+  test("where the listings outrun the count, the line falls to it and the months stay", () => {
+    const left = computeInstallRate({
+      daily: [
+        ...daily(["2026-03", 30], ["2026-04", 24], ["2026-05", 30]),
+        { day: "2026-04-10", installs: 200 },
+      ],
+      equipped: 281,
+      total: 1400,
+      targets: [],
+      nowMs: NOW,
+    });
+    const line = (cumulativeSeries(left)?.actual ?? []).flat().map(([, value]) => value);
+    expect(line.slice(-2)).toEqual([284, 281]);
+    expect(left.months).toEqual(stats.months);
+    const model = chartModel(left);
+    if (!model) throw new Error("no chart");
+    expect(model.series.now[1]).toBe(281);
+    expect(model.projection?.[0]).toEqual(model.series.now);
+    expect(chartDescription(model, "United")).toContain("281 as of Jun 2026.");
+    // The scale still holds the line at its highest.
+    expect(model.yPct(284)).toBeGreaterThanOrEqual(0);
+  });
+
   test("needed pace is what is left over the months left, not a constant", () => {
     const [p] = stats.projections;
     const needed = requiredMonthlyPace(p, NOW);

@@ -196,6 +196,31 @@ describe("2026, once it is over", () => {
     expect(page.includes(`1 of the ${added(m)} has left our count since`)).toBe(m === 10);
   });
 
+  test.each([
+    ["United's site", UA],
+    ["the all-airlines site", SITES.airline.canonicalHost],
+  ])("%s: the pace chart ends on the count, one plane fewer than its months", async (_, host) => {
+    const count = CLOSED - 1 + LATE.length + 12;
+    const note = "A finished year keeps the aircraft that have left our count since.";
+    const pace = async () => (await bodyOf(createApp(db), "/install-rate", host)).text;
+    const agrees = (html: string, n: number) => {
+      expect(words(html)).toContain(`${n} of 1,639 United Airlines aircraft`);
+      expect(words(html)).toContain(`${n} now`);
+      expect(html).toContain(`${n} as of Feb 2027.`);
+      // What the year page says of November stays, with or without the plane.
+      expect(html).toContain(`Nov 2026 ${added(10)}, Dec 2026 ${added(11)}, Jan 2027 15,`);
+    };
+    const gone = await pace();
+    agrees(gone, count);
+    expect(words(gone)).toContain(note);
+    // It comes back in February: counted again, and still in November.
+    db.query("DELETE FROM united_fleet WHERE tail_number = ?").run(LEFT);
+    listPlane(db, [LEFT, "Boeing 737-824", "2027-02-10"]);
+    const back = await pace();
+    agrees(back, count + 1);
+    expect(words(back)).not.toContain(note);
+  });
+
   test("January takes the late planes in, and names them", async () => {
     const html = await pageOf("/timeline/2027-01");
     const page = words(html);
