@@ -42,7 +42,7 @@ bun run knip             # Unused files and exports (entries in knip.json)
 ### Tests
 ```bash
 bun run test:setup       # Snapshot plane-data.sqlite → .test-snapshot.sqlite (readonly)
-bun run test             # Everything under tests/
+bun run test             # Everything under tests/, four files at a time
 ```
 
 `test:setup` shells out to the `sqlite3` command-line tool, which Bun does not

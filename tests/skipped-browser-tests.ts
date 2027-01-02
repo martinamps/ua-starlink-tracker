@@ -1,7 +1,10 @@
 /**
  * One line at the end of a run that skipped browser tests, saying how many
  * and why. Loaded as a test preload (bunfig.toml), so its afterAll runs once,
- * after every file.
+ * after every file. Where files run beside each other (`bun run test`) it runs
+ * after each of them, in each of Bun's processes, and prints what that process
+ * has skipped so far whenever that has grown; Bun's own list of skipped tests
+ * ends the run.
  *
  * Each browser file used to print its own SKIPPED line while it loaded, and
  * those scrolled away under ~8,000 passes: a machine whose only Chromium came
@@ -23,13 +26,15 @@ interface Ledger {
   /** Set when a run drives a Chromium other than the build its Playwright pins. */
   stand_in: string | null;
   hooked: boolean;
+  /** What was printed last, so that it is not printed again after every file. */
+  told: string;
 }
 
 const KEY = Symbol.for("ua-starlink-tracker.browser-skips");
 
 function ledger(): Ledger {
   const g = globalThis as { [KEY]?: Ledger };
-  g[KEY] ??= { files: [], stand_in: null, hooked: false };
+  g[KEY] ??= { files: [], stand_in: null, hooked: false, told: "" };
   return g[KEY];
 }
 
@@ -71,12 +76,15 @@ const book = ledger();
 if (!book.hooked) {
   book.hooked = true;
   afterAll(() => {
-    if (book.stand_in) {
-      console.error(
-        `Chromium for browser tests: ${book.stand_in} (not the build Playwright pins).`
-      );
-    }
     const lines = skipSummary(book.files);
-    if (lines.length > 0) console.error(`\n${lines.join("\n")}\n`);
+    const text = [
+      ...(book.stand_in
+        ? [`Chromium for browser tests: ${book.stand_in} (not the build Playwright pins).`]
+        : []),
+      ...(lines.length > 0 ? [`\n${lines.join("\n")}\n`] : []),
+    ].join("\n");
+    if (text === book.told) return;
+    book.told = text;
+    console.error(text);
   });
 }
